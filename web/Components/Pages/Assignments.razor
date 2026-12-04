@@ -1,0 +1,72 @@
+@page "/assignments"
+@attribute [Authorize(Roles = "teacher")]
+
+<div class="page">
+    <PageHead Title="Assignments" Sub="Homework you've set and what needs grading">
+        <button class="btn" @onclick="Open"><Icon Name="add" />New assignment</button>
+    </PageHead>
+    @if (LoadError != null) { <div class="alert error">@LoadError</div> }
+    <div class="grid g2">
+        @foreach (var a in _items)
+        {
+            var toGrade = a.Submitted - a.Graded;
+            <a class="card" href="assignments/@a.Id" style="color:inherit">
+                <div class="row">
+                    <span class="icon-box" style="--c:@Fmt.SubjectColor(a.Subject)"><Icon Name="assignment" /></span>
+                    <div class="grow"><b>@a.Title</b><div class="muted small">@a.Subject · Grade @a.Section · @a.MaxScore pts</div></div>
+                    <Pill Text="@Fmt.Due(a.Due)" Kind="@(a.Due < DateTime.Now ? "gray" : "blue")" />
+                </div>
+                <div class="bar mt"><span style="width:@(a.Students == 0 ? 0 : a.Submitted * 100 / a.Students)%"></span></div>
+                <div class="row mt small"><span class="muted grow">@a.Submitted of @a.Students turned in</span>@if (toGrade > 0) { <Pill Text="@($"{toGrade} to grade")" Kind="amber" /> }</div>
+            </a>
+        }
+    </div>
+    @if (!Loading && _items.Count == 0) { <Empty Icon="assignment" Title="No assignments yet" /> }
+</div>
+
+<Modal @bind-Show="_new" Title="New assignment">
+    <ChildContent>
+        <label class="field"><span>Title</span><input @bind="_title" placeholder="e.g. Chapter 4 exercises" /></label>
+        <label class="field"><span>Instructions</span><textarea @bind="_desc"></textarea></label>
+        <div class="row3">
+            <label class="field"><span>Grade</span><select @bind="_section">@foreach (var s in _sections) { <option>@s</option> }</select></label>
+            <label class="field"><span>Due</span><input type="datetime-local" @bind="_due" /></label>
+            <label class="field"><span>Max score</span><input type="number" min="1" @bind="_max" /></label>
+        </div>
+        <div class="muted small">Students and parents in the grade are notified.</div>
+    </ChildContent>
+    <Footer>
+        <button class="btn ghost" @onclick="() => _new = false">Cancel</button>
+        <button class="btn" disabled="@Busy" @onclick="Create">Post assignment</button>
+    </Footer>
+</Modal>
+
+@code {
+    List<AssignmentDto> _items = [];
+    List<string> _sections = [];
+    bool _new;
+    string _title = "", _desc = "", _section = "";
+    DateTime _due;
+    int _max = 20;
+
+    protected override async Task LoadAsync()
+    {
+        _items = await Api.GetAsync<List<AssignmentDto>>("assignments");
+        _sections = (await Api.GetAsync<SectionsDto>("sections")).Sections;
+    }
+
+    void Open()
+    {
+        _title = _desc = "";
+        _section = _sections.FirstOrDefault() ?? "";
+        _due = DateTime.Today.AddDays(3).AddHours(23).AddMinutes(59);
+        _max = 20;
+        _new = true;
+    }
+
+    async Task Create()
+    {
+        var body = new { Section = _section, Title = _title, Description = _desc, Due = _due.ToString("yyyy-MM-ddTHH:mm:ss"), MaxScore = _max };
+        if (await Run(() => Api.PostAsync("assignments", body), "Assignment posted · students notified")) _new = false;
+    }
+}

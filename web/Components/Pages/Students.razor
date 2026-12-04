@@ -1,0 +1,137 @@
+@page "/students"
+@attribute [Authorize(Roles = "admin,teacher")]
+
+<div class="page">
+    <PageHead Title="@(Me.IsAdmin ? "Students" : "My students")" Sub="@($"{Shown.Count} of {_items.Count} students")">
+        <div class="search"><Icon Name="search" /><input placeholder="Search name or ID" @bind="_q" @bind:event="oninput" /></div>
+        <select @bind="_section" style="width:auto"><option value="">All sections</option>@foreach (var s in _sections) { <option value="@s">@s</option> }</select>
+        @if (Me.IsAdmin) { <button class="btn" @onclick="OpenAdd"><Icon Name="person_add" />Enrol student</button> }
+    </PageHead>
+
+    @if (LoadError != null) { <div class="alert error">@LoadError</div> }
+    <div class="card flush table-wrap">
+        <table>
+            <thead><tr><th>Student</th><th>Section</th><th>Parent / Guardian</th><th>Attendance</th><th>Status</th>@if (Me.IsAdmin) { <th></th> }</tr></thead>
+            <tbody>
+                @foreach (var s in Shown)
+                {
+                    <tr class="click" @onclick='() => Nav.NavigateTo($"students/{s.Id}")'>
+                        <td><div class="who"><Avatar Name="@s.Name" Small="true" /><div><b>@s.Name</b><small>@s.StudentNo</small></div></div></td>
+                        <td>@s.Section</td>
+                        <td>@foreach (var p in s.Parents) { <div>@p.Name <small class="muted">@p.Phone</small></div> }</td>
+                        <td><span class="@AttClass(s.Attendance)">@Fmt.Pct(s.Attendance)</span></td>
+                        <td><Pill Text="@s.Status" Kind="@(s.Status == "Active" ? "green" : "red")" /></td>
+                        @if (Me.IsAdmin) { <td class="right"><button class="btn ghost sm" @onclick="() => OpenEdit(s)" @onclick:stopPropagation="true"><Icon Name="edit" />Edit</button></td> }
+                    </tr>
+                }
+            </tbody>
+        </table>
+        @if (!Loading && Shown.Count == 0) { <Empty Icon="person_search" Title="No students found" /> }
+    </div>
+</div>
+
+<Modal @bind-Show="_edit" Title="@(_form.Id == 0 ? "Enrol a new student" : $"Edit {_form.Name}")" Wide="true">
+    <ChildContent>
+        <div class="row2">
+            <label class="field"><span>Full name</span><input @bind="_form.Name" placeholder="e.g. Nina Park" /></label>
+            <label class="field"><span>Section</span><select @bind="_form.Section">@foreach (var s in _sections) { <option value="@s">@s</option> }</select></label>
+        </div>
+        <div class="row2">
+            <label class="field"><span>Date of birth</span><input type="date" @bind="_form.Dob" /></label>
+            <label class="field"><span>Gender</span><select @bind="_form.Gender"><option value="">–</option><option value="F">Female</option><option value="M">Male</option></select></label>
+        </div>
+        @if (_form.Id == 0)
+        {
+            <h3 class="mb" style="margin-top:6px">Parent / Guardian</h3>
+            <div class="row3">
+                <label class="field"><span>Name</span><input @bind="_form.ParentName" /></label>
+                <label class="field"><span>Email</span><input type="email" @bind="_form.ParentEmail" /></label>
+                <label class="field"><span>Phone</span><input @bind="_form.ParentPhone" /></label>
+            </div>
+            <div class="alert info"><Icon Name="info" />Logins are created for the student and the parent (an existing parent account is linked instead). A $250 admission fee is issued.</div>
+        }
+        else
+        {
+            <label class="field"><span>Status</span>
+                <select @bind="_form.Status"><option>Active</option><option>Suspended</option><option>Transferred</option></select>
+            </label>
+            @if (_form.Status != "Active") { <div class="alert warn"><Icon Name="warning" />The student's login will be disabled.</div> }
+        }
+    </ChildContent>
+    <Footer>
+        <button class="btn ghost" @onclick="() => _edit = false">Cancel</button>
+        <button class="btn" disabled="@Busy" @onclick="Save">@(_form.Id == 0 ? "Enrol student" : "Save changes")</button>
+    </Footer>
+</Modal>
+<Credentials Items="_creds" OnClose="() => _creds = []" />
+
+@code {
+    List<StudentListItem> _items = [];
+    List<string> _sections = [];
+    string _q = "", _section = "";
+    bool _edit;
+    List<Credential> _creds = [];
+    StudentForm _form = new();
+    [SupplyParameterFromQuery(Name = "add")] public string? Add { get; set; }
+
+    List<StudentListItem> Shown => _items.Where(s => (_section == "" || s.Section == _section) &&
+        (_q == "" || s.Name.Contains(_q, StringComparison.OrdinalIgnoreCase) || s.StudentNo.Contains(_q, StringComparison.OrdinalIgnoreCase))).ToList();
+
+    protected override async Task OnLoadedAsync()
+    {
+        await Task.CompletedTask;
+        if (Add == "1" && Me.IsAdmin) OpenAdd();
+    }
+
+    protected override async Task LoadAsync()
+    {
+        _items = await Api.GetAsync<List<StudentListItem>>("students");
+        var secs = await Api.GetAsync<SectionsDto>("sections");
+        _sections = Me.IsAdmin ? secs.All : secs.Sections;
+    }
+
+    static string AttClass(double? r) => r switch { null => "muted", >= 90 => "green-t", >= 75 => "amber-t", _ => "red-t" };
+
+    void OpenAdd() { _form = new() { Section = _sections.FirstOrDefault() ?? "10-A" }; _edit = true; }
+
+    void OpenEdit(StudentListItem s)
+    {
+        _form = new()
+        {
+            Id = s.Id, Name = s.Name, Section = s.Section, Gender = s.Gender ?? "", Status = s.Status,
+            Dob = DateOnly.TryParse(s.Dob, out var d) ? d : null,
+        };
+        _edit = true;
+    }
+
+    async Task Save()
+    {
+        if (_form.Name.Trim().Length < 2) { Ui.Show("Enter the student's full name", error: true); return; }
+        var body = new
+        {
+            _form.Name, _form.Section, Dob = _form.Dob?.ToString("yyyy-MM-dd"), Gender = _form.Gender == "" ? null : _form.Gender,
+            Status = _form.Id == 0 ? null : _form.Status, _form.ParentName, _form.ParentEmail, _form.ParentPhone,
+        };
+        if (_form.Id == 0)
+        {
+            CreatedStudent? r = null;
+            if (await Run(async () => r = await Api.PostAsync<CreatedStudent>("students", body), $"{_form.Name} enrolled"))
+            {
+                _edit = false;
+                _creds = r!.Credentials;
+            }
+        }
+        else if (await Run(() => Api.PutAsync($"students/{_form.Id}", body), "Student updated"))
+        {
+            _edit = false;
+        }
+    }
+
+    class StudentForm
+    {
+        public int Id;
+        public string Name = "", Section = "10-A", Gender = "", Status = "Active";
+        public DateOnly? Dob;
+        public string? ParentName, ParentEmail, ParentPhone;
+    }
+}

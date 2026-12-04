@@ -1,0 +1,111 @@
+@page "/messages"
+@page "/messages/{UserId:int}"
+@inject IJSRuntime JS
+
+<div class="page">
+    <PageHead Title="Messages">
+        <button class="btn" @onclick="OpenNew"><Icon Name="edit_square" />New message</button>
+    </PageHead>
+    @if (LoadError != null) { <div class="alert error">@LoadError</div> }
+    <div class="card flush chat @(UserId != null ? "has-thread" : "")">
+        <div class="chat-list">
+            @foreach (var t in _threads)
+            {
+                <a href="messages/@t.User.Id" class="@(t.User.Id == UserId ? "on" : "")">
+                    <Avatar Name="@t.User.Name" />
+                    <div class="grow"><b>@t.User.Name</b><small>@(t.Last.FromId == Me.Id ? "You: " : "")@t.Last.Text</small></div>
+                    <div class="right"><small class="muted">@Fmt.Ago(t.Last.SentAt)</small>@if (t.Unread > 0) { <span class="pill pill-blue">@t.Unread</span> }</div>
+                </a>
+            }
+            @if (!Loading && _threads.Count == 0) { <Empty Icon="forum" Title="No conversations" Text="Start one with New message." /> }
+        </div>
+        <div class="chat-main">
+            @if (_conv == null)
+            {
+                <Empty Icon="chat" Title="Select a conversation" />
+            }
+            else
+            {
+                <div class="chat-head">
+                    <a class="icon-btn" href="messages" title="Back"><Icon Name="arrow_back" /></a>
+                    <Avatar Name="@_conv.User.Name" />
+                    <div class="grow"><b>@_conv.User.Name</b><div class="muted small">@_conv.User.Detail</div></div>
+                </div>
+                <div class="chat-body" id="chat-body">
+                    @foreach (var m in _conv.Messages)
+                    {
+                        <div class="bubble @(m.FromId == Me.Id ? "me" : "")">@m.Text<small>@Fmt.DateTimeShort(m.SentAt)</small></div>
+                    }
+                    @if (_conv.Messages.Count == 0) { <div class="muted center">Say hello 👋</div> }
+                </div>
+                <form class="chat-input" @onsubmit="Send">
+                    <input @bind="_text" @bind:event="oninput" placeholder="Write a message…" autocomplete="off" />
+                    <button class="btn" type="submit" disabled="@(Busy || string.IsNullOrWhiteSpace(_text))"><Icon Name="send" /></button>
+                </form>
+            }
+        </div>
+    </div>
+</div>
+
+<Modal @bind-Show="_new" Title="New message">
+    <ChildContent>
+        <div class="search mb"><Icon Name="search" /><input placeholder="Search people" @bind="_q" @bind:event="oninput" /></div>
+        <div style="max-height:380px;overflow-y:auto">
+            @foreach (var c in _contacts.Where(c => _q == "" || c.Name.Contains(_q, StringComparison.OrdinalIgnoreCase) || c.Detail.Contains(_q, StringComparison.OrdinalIgnoreCase)))
+            {
+                <a class="list-item" href="messages/@c.Id" @onclick="() => _new = false"><Avatar Name="@c.Name" Small="true" /><div class="grow"><b>@c.Name</b><small>@c.Detail</small></div><Pill Text="@Fmt.Cap(c.Role)" Kind="gray" /></a>
+            }
+        </div>
+    </ChildContent>
+</Modal>
+
+@code {
+    [Parameter] public int? UserId { get; set; }
+    List<ThreadDto> _threads = [];
+    ConversationDto? _conv;
+    List<ContactDto> _contacts = [];
+    string _text = "", _q = "";
+    bool _new, _scroll;
+
+    protected override bool ReloadOn(string topic) => topic is "messages" or "notifications";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!Loading) await ReloadAsync();
+    }
+
+    protected override async Task LoadAsync()
+    {
+        var count = _conv?.Messages.Count ?? -1;
+        _conv = UserId == null ? null : await Api.GetAsync<ConversationDto>($"messages/{UserId}");
+        _threads = await Api.GetAsync<List<ThreadDto>>("messages");
+        if (_conv != null && _conv.Messages.Count != count) _scroll = true;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool first)
+    {
+        if (_scroll)
+        {
+            _scroll = false;
+            try { await JS.InvokeVoidAsync("eval", "var b=document.getElementById('chat-body'); if(b) b.scrollTop=b.scrollHeight;"); } catch (JSDisconnectedException) { } catch (InvalidOperationException) { }
+        }
+    }
+
+    async Task OpenNew()
+    {
+        _q = "";
+        _contacts = await Api.GetAsync<List<ContactDto>>("contacts");
+        _new = true;
+    }
+
+    async Task Send()
+    {
+        var text = _text.Trim();
+        if (text == "") return;
+        if (await Run(() => Api.PostAsync($"messages/{UserId}", new { Text = text })))
+        {
+            _text = "";
+            await ReloadAsync();
+        }
+    }
+}

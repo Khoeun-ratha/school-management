@@ -1,0 +1,12 @@
+<div class="card">
+    <div class="card-head"><h2>Quick actions</h2></div>
+    <div class="grid g3" style="gap:10px">
+        @foreach (var (href, icon, label, color) in Items)
+        {
+            <a class="quick" href="@href"><span class="icon-box" style="--c:@color"><Icon Name="@icon" /></span><span>@label</span></a>
+        }
+    </div>
+</div>
+@code {
+    [Parameter] public List<(string, string, string, string)> Items { get; set; } = [];
+}

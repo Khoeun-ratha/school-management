@@ -1,0 +1,16 @@
+<a class="card stat @(Href == null ? "static" : "")" href="@Href">
+    <span class="icon-box" style="--c:@Color"><Icon Name="@IconName" /></span>
+    <div>
+        <div class="stat-label">@Label</div>
+        <div class="stat-value">@Value</div>
+        @if (Hint != null) { <div class="stat-hint">@Hint</div> }
+    </div>
+</a>
+@code {
+    [Parameter] public string Label { get; set; } = "";
+    [Parameter] public string Value { get; set; } = "";
+    [Parameter] public string? Hint { get; set; }
+    [Parameter] public string IconName { get; set; } = "info";
+    [Parameter] public string Color { get; set; } = "#3B82FF";
+    [Parameter] public string? Href { get; set; }
+}

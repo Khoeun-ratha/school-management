@@ -1,0 +1,51 @@
+@page "/tasks"
+@attribute [Authorize(Roles = "student,parent")]
+
+<div class="page">
+    <PageHead Title="Homework" Sub="@(Me.IsParent ? "Your child's assignments" : "Your assignments")">
+        <ChildPicker Children="_children" Selected="_childId" />
+        <div class="seg">@foreach (var f in new[] { "To do", "Turned in", "Graded", "All" }) { <button class="@(_f == f ? "on" : "")" @onclick="() => _f = f">@f</button> }</div>
+    </PageHead>
+    @if (LoadError != null) { <div class="alert error">@LoadError</div> }
+    <div class="card">
+        @foreach (var a in Shown)
+        {
+            <a class="list-item" href="tasks/@a.Id">
+                <span class="icon-box sm" style="--c:@Fmt.SubjectColor(a.Subject)"><Icon Name="@Fmt.SubjectIcon(a.Subject)" /></span>
+                <div class="grow"><b>@a.Title</b><small>@a.Subject · @a.TeacherName · due @Fmt.DateTimeShort(a.Due)</small></div>
+                @if (a.Submission?.Score != null) { <b class="green-t">@a.Submission.Score/@a.MaxScore</b> }
+                else if (a.Submission != null) { <Pill Text="Turned in" Kind="blue" /> }
+                else if (a.Due < DateTime.Now) { <Pill Text="Missing" Kind="red" /> }
+                else { <Pill Text="@Fmt.Due(a.Due)" Kind="amber" /> }
+            </a>
+        }
+        @if (!Loading && Shown.Count == 0) { <Empty Icon="task_alt" Title="Nothing here" Text="@(_f == "To do" ? "All caught up!" : null)" /> }
+    </div>
+</div>
+
+@code {
+    List<AssignmentDto> _items = [];
+    List<StudentDto> _children = [];
+    int? _childId;
+    string _f = "To do";
+
+    List<AssignmentDto> Shown => _items.Where(a => _f switch
+    {
+        "To do" => a.Submission == null,
+        "Turned in" => a.Submission != null && a.Submission.Score == null,
+        "Graded" => a.Submission?.Score != null,
+        _ => true,
+    }).OrderBy(a => _f == "To do" ? a.Due : DateTime.MaxValue - (a.Due - DateTime.MinValue)).ToList();
+
+    protected override bool ReloadOnChildChange => true;
+
+    protected override async Task LoadAsync()
+    {
+        if (Me.IsParent)
+        {
+            _children = (await Api.GetAsync<MeDto>("me")).Children;
+            _childId = ChildId(_children);
+        }
+        _items = await Api.GetAsync<List<AssignmentDto>>(_childId == null ? "assignments" : $"assignments?student_id={_childId}");
+    }
+}

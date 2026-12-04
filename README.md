@@ -1,0 +1,118 @@
+# EduConnect — School Management System
+
+| Folder | What | Tech |
+|---|---|---|
+| `mobile/` | Phone app (Android/iOS) | Flutter 3 / Dart |
+| `web/` | Web portal for admin, teachers, students and parents | C# · ASP.NET Core **.NET 10 (LTS)** Blazor |
+| `api/` | REST API + database shared by the web portal and the phone app | Python 3.12 · FastAPI · SQLite (local) / Postgres (online) |
+
+```
+Browser ──► web/ (C# Blazor, :5080) ──HTTP──► api/ (Python FastAPI, :8000) ──► SQLite (api/educonnect.db)
+                     ▲                                │  ▲
+                     └──── live events (GET /changes) ◄┘  │
+Phone   ──► mobile/ (Flutter) ── /sync + actions ────────┘
+                     ▲                                │
+                     └──── live events (GET /changes) ◄┘   → web and phone update each other within ~1 s
+```
+
+## Run
+
+Requirements: Python 3.12+, .NET 10 SDK.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\start.ps1
+```
+
+Or start each part by hand:
+
+```bash
+# 1. API (first time: python -m venv .venv && .venv/Scripts/pip install -r requirements-dev.txt)
+cd api && .venv/Scripts/python -m uvicorn app.main:create_app --factory --port 8000
+# 2. Web
+cd web && dotnet run --urls http://localhost:5080
+```
+
+- Web portal: http://localhost:5080
+- API docs (Swagger): http://127.0.0.1:8000/docs
+- The database `api/educonnect.db` is created with demo data on first start. Delete it to reset.
+
+## Local or online server: where to change it
+
+| Part | Setting | Values |
+|---|---|---|
+| Website | `web/appsettings.json` → `Api:Server` (or `start.ps1 -Server online`) | `local` / `online`, addresses in `Api:Servers` |
+| Phone app | `mobile/lib/config.dart` → `ServerConfig.online` / `local`, default `initial` | the user can also pick or type one on the login screen (remembered) |
+| API | environment variable `DATABASE_URL` | unset = SQLite file `api/educonnect.db`; `postgresql://…` = Postgres |
+
+How to check which one is used:
+- Website: top bar shows **Live · Local server** or **Live · Online · host** (red **Offline** if it can't reach it).
+- Phone: badge on the login screen: **Connected · Online** (green), **Can't reach …** (red) or **Offline demo data** (amber).
+  Tap it to switch, type your own domain (`api.yourschool.com` → `https://api.yourschool.com`) and **Test connection**.
+- API: open `<server>/health` → `"server": "vercel" | "local"`, `"database": "postgres" | "sqlite"`.
+
+Moving to your own domain later: add the domain to the Vercel project, then change `Api:Servers:online` in
+`web/appsettings.json` and `ServerConfig.online` in `mobile/lib/config.dart` (and rebuild the app). Nothing else.
+
+## Online server on Vercel (free)
+
+The API in `api/` deploys to Vercel as a Python function (`api/index.py`, `api/vercel.json`, region Singapore `sin1`)
+with a free **Neon Postgres** database. Vercel can't keep a SQLite file or run the C# website, so the website
+runs on this PC and uses the online API (`start.ps1 -Server online`).
+
+Environment variables on the Vercel project:
+
+| Name | Value |
+|---|---|
+| `DATABASE_URL` | added automatically when you connect the Neon database (Storage tab) |
+| `EDU_SERVICE_KEY` | a long random secret; the website uses the same value (user-secrets `Api:ServiceKeys:online`) |
+| `EDU_TZ` | optional, default `Asia/Phnom_Penh` |
+
+The first request creates the tables and the demo data. Live updates use long-polling (`GET /changes`) because
+serverless functions can't hold permanent connections.
+
+> The demo accounts and passwords below are public. Change them (or remove the demo users) before real use.
+
+### Phone app connected to the local API
+
+To use the API on this PC instead (pick **This PC (USB)** on the login screen), forward the port from the phone
+to this PC (`start.ps1` does this when it finds adb):
+
+```bash
+adb reverse tcp:8000 tcp:8000          # repeat after the phone reconnects
+cd mobile && flutter build apk --release && adb install -r build/app/outputs/flutter-apk/app-release.apk
+```
+
+- The login screen shows the server. Tap it to change the address or to switch to **offline demo** data.
+- Same accounts as the web. Anything done on the phone appears on the web instantly, and the other way round.
+- Plain HTTP is allowed only to `127.0.0.1`/`localhost` (`android/app/src/main/res/xml/network_security_config.xml`).
+  For a real school server use HTTPS.
+- Build an offline-only app with `flutter build apk --dart-define=EDU_SERVER=`.
+
+## Login accounts
+
+| Role | Email (or ID) | Password |
+|---|---|---|
+| Admin | `admin@educonnect.edu` | `admin123` |
+| Teacher | `teacher@educonnect.edu` | `teacher123` |
+| Student | `STU-2024-0891` or `student@educonnect.edu` | `student123` |
+| Parent | `parent@educonnect.edu` | `parent123` |
+
+Other seeded teachers use `teacher123`, and students/parents use `student123` / `parent123`.
+Passwords are stored hashed (PBKDF2). Accounts created in the portal get a one-time password shown to the admin.
+
+## Web portal: processes
+
+| Role | What they can do |
+|---|---|
+| Admin | Dashboard with live activity · enrol students (creates student + parent logins and an admission fee) · add/edit teachers · approve account requests, deactivate, reset passwords · timetable editor with room/teacher/grade clash checks · issue fees, record cash payments, send reminders · approve/decline leave · gradebook for any subject · announcements, events · reports |
+| Teacher | Take attendance (parents alerted instantly; approved leave is excused) · assignments: post, see who turned in, grade with feedback · gradebook: save drafts, publish results · approve/decline leave for their classes · announcements to their students/parents · messages |
+| Student | Today's classes, homework turn-in, grades/report card, attendance history, messages |
+| Parent | Child dashboard (switch between children) · attendance · homework status · report card · pay fees and get a receipt · request/cancel leave · messages |
+| Everyone | Request an account (approved by the office) · notifications with live pop-ups · profile and password change |
+
+## Tests
+
+```bash
+cd api && .venv/Scripts/python -m pytest -q     # API process tests (EDU_TEST_PG=postgresql://... to run them on Postgres)
+cd mobile && flutter test                        # mobile app tests (server tests run when the API is up)
+```

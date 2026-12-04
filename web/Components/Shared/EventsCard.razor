@@ -1,0 +1,14 @@
+<div class="card">
+    <div class="card-head"><h2>Upcoming events</h2><a href="events">Calendar</a></div>
+    @if (Events.Count == 0) { <div class="muted">No upcoming events.</div> }
+    @foreach (var e in Events)
+    {
+        <a class="list-item" href="events">
+            <div class="date-chip"><b>@e.Date.Day</b><small>@e.Date.ToString("MMM")</small></div>
+            <div class="grow"><b>@e.Title</b><small>@(e.Time ?? "All day")@(e.Location != null ? $" · {e.Location}" : "")</small></div>
+        </a>
+    }
+</div>
+@code {
+    [Parameter] public List<EventDto> Events { get; set; } = [];
+}

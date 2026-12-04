@@ -1,0 +1,93 @@
+@page "/events"
+
+<div class="page" style="max-width:900px">
+    <PageHead Title="Events" Sub="School calendar">
+        @if (Me.IsAdmin) { <button class="btn" @onclick="Open"><Icon Name="add" />Add event</button> }
+    </PageHead>
+    @if (LoadError != null) { <div class="alert error">@LoadError</div> }
+    @foreach (var month in _items.Where(e => e.Date >= Fmt.Today).GroupBy(e => new DateOnly(e.Date.Year, e.Date.Month, 1)))
+    {
+        <h2 class="mb mt">@month.Key.ToString("MMMM yyyy")</h2>
+        @foreach (var e in month)
+        {
+            <div class="card mb">
+                <div class="row">
+                    <div class="date-chip"><b>@e.Date.Day</b><small>@e.Date.ToString("ddd")</small></div>
+                    <div class="grow">
+                        <b>@e.Title</b> <Pill Text="@e.Category" Kind="blue" />
+                        <div class="muted small">@(e.Time ?? "All day")@(e.Location != null ? $" · {e.Location}" : "") · @((e.Date.DayNumber - Fmt.Today.DayNumber) switch { 0 => "today", 1 => "tomorrow", var n => $"in {n} days" })</div>
+                        @if (!string.IsNullOrEmpty(e.Description)) { <div class="small" style="margin-top:4px">@e.Description</div> }
+                    </div>
+                    <a class="btn ghost sm" href="@CalendarLink(e)" target="_blank" rel="noopener"><Icon Name="calendar_add_on" />Add to calendar</a>
+                    @if (Me.IsAdmin) { <button class="btn danger sm" @onclick="() => _cancel = e">Cancel event</button> }
+                </div>
+            </div>
+        }
+    }
+    @if (!Loading && !_items.Any(e => e.Date >= Fmt.Today)) { <Empty Icon="event" Title="No upcoming events" /> }
+</div>
+
+<Modal @bind-Show="_new" Title="Add event">
+    <ChildContent>
+        <label class="field"><span>Title</span><input @bind="_f.Title" /></label>
+        <div class="row3">
+            <label class="field"><span>Date</span><input type="date" min="@Fmt.Today.ToString("yyyy-MM-dd")" @bind="_f.Date" /></label>
+            <label class="field"><span>Time (optional)</span><input type="time" @bind="_f.Time" /></label>
+            <label class="field"><span>Category</span><select @bind="_f.Category"><option>Academic</option><option>Meeting</option><option>Sports</option><option>Holiday</option><option>General</option></select></label>
+        </div>
+        <label class="field"><span>Location</span><input @bind="_f.Location" /></label>
+        <label class="field"><span>Description</span><textarea @bind="_f.Description"></textarea></label>
+        <div class="muted small">Everyone is notified.</div>
+    </ChildContent>
+    <Footer><button class="btn ghost" @onclick="() => _new = false">Cancel</button><button class="btn" disabled="@Busy" @onclick="Add">Add event</button></Footer>
+</Modal>
+
+<Modal Show="_cancel != null" ShowChanged="_ => _cancel = null" Title="Cancel event?">
+    <ChildContent><p>"@_cancel?.Title" on @(_cancel is { } c ? Fmt.Date(c.Date) : "") will be removed and everyone will be told it's cancelled.</p></ChildContent>
+    <Footer><button class="btn ghost" @onclick="() => _cancel = null">Keep event</button><button class="btn danger" @onclick="Cancel">Cancel event</button></Footer>
+</Modal>
+
+@code {
+    List<EventDto> _items = [];
+    bool _new;
+    EventDto? _cancel;
+    EventForm _f = new();
+    [SupplyParameterFromQuery(Name = "new")] public string? NewQuery { get; set; }
+
+    protected override async Task OnLoadedAsync()
+    {
+        await Task.CompletedTask;
+        if (NewQuery == "1" && Me.IsAdmin) Open();
+    }
+
+    protected override bool ReloadOn(string topic) => topic == "events";
+    protected override async Task LoadAsync() => _items = await Api.GetAsync<List<EventDto>>("events");
+
+    void Open() { _f = new(); _new = true; }
+
+    static string CalendarLink(EventDto e)
+    {
+        var start = e.Time != null && TimeOnly.TryParse(e.Time, out var t) ? e.Date.ToDateTime(t) : e.Date.ToDateTime(TimeOnly.MinValue);
+        var dates = e.Time != null ? $"{start:yyyyMMddTHHmmss}/{start.AddHours(2):yyyyMMddTHHmmss}" : $"{e.Date:yyyyMMdd}/{e.Date.AddDays(1):yyyyMMdd}";
+        return $"https://calendar.google.com/calendar/render?action=TEMPLATE&text={Uri.EscapeDataString(e.Title)}&dates={dates}&location={Uri.EscapeDataString(e.Location ?? "")}&details={Uri.EscapeDataString(e.Description ?? "")}";
+    }
+
+    async Task Add()
+    {
+        var body = new { _f.Title, Date = _f.Date.ToString("yyyy-MM-dd"), Time = _f.Time?.ToString("HH:mm"), _f.Location, _f.Description, _f.Category };
+        if (await Run(() => Api.PostAsync("events", body), "Event added · everyone notified")) _new = false;
+    }
+
+    async Task Cancel()
+    {
+        if (await Run(() => Api.DeleteAsync($"events/{_cancel!.Id}"), "Event cancelled")) _cancel = null;
+    }
+
+    class EventForm
+    {
+        public string Title = "", Category = "Academic";
+        public string? Location, Description;
+        public DateOnly Date = Fmt.Today.AddDays(7);
+        public TimeOnly? Time;
+    }
+}

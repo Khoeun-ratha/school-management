@@ -1,0 +1,28 @@
+<div class="card flush table-wrap">
+    <table>
+        <thead><tr>@if (ShowStudent) { <th>Student</th> }<th>Fee</th><th>Amount</th><th>Due</th><th>Status</th><th></th></tr></thead>
+        <tbody>
+            @foreach (var f in Fees)
+            {
+                <tr>
+                    @if (ShowStudent) { <td><div class="who"><Avatar Name="@f.StudentName" Small="true" /><div><b>@f.StudentName</b><small>@f.Section · @f.StudentNo</small></div></div></td> }
+                    <td><b>@f.Title</b></td>
+                    <td>@Fmt.Money2(f.Amount)</td>
+                    <td>@Fmt.Date(f.Due)</td>
+                    <td><Pill Text="@Fmt.Cap(f.Status)" Kind="@Fmt.FeeKind(f.Status)" />
+                        @if (f.RemindedAt != null && f.Status != "paid") { <div class="muted small">Reminded @Fmt.Ago(f.RemindedAt.Value)</div> }</td>
+                    <td class="right nowrap">
+                        @if (f.Status == "paid") { <a class="btn ghost sm" href="fees/@f.Id/receipt"><Icon Name="receipt" />Receipt</a> }
+                        else if (Actions != null) { @Actions(f) }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+    @if (Fees.Count == 0) { <Empty Icon="receipt_long" Title="No fees" /> }
+</div>
+@code {
+    [Parameter] public List<FeeDto> Fees { get; set; } = [];
+    [Parameter] public bool ShowStudent { get; set; }
+    [Parameter] public RenderFragment<FeeDto>? Actions { get; set; }
+}

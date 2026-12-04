@@ -1,0 +1,156 @@
+@page "/fees"
+@attribute [Authorize(Roles = "admin,parent")]
+
+<div class="page">
+    <PageHead Title="Fees" Sub="@(Me.IsAdmin ? "Billing and collection" : "Your child's school fees")">
+        <ChildPicker Children="_children" Selected="_childId" />
+        @if (Me.IsAdmin)
+        {
+            <div class="search"><Icon Name="search" /><input placeholder="Search student or fee" @bind="_q" @bind:event="oninput" /></div>
+            <button class="btn" @onclick="OpenIssue"><Icon Name="request_quote" />Issue fee</button>
+        }
+    </PageHead>
+    @if (LoadError != null) { <div class="alert error">@LoadError</div> }
+    <div class="grid g3 mb">
+        <Stat Label="Paid" Value="@Fmt.Money(Sum("paid"))" IconName="check_circle" Color="#22C55E" Hint="@($"{_fees.Count(f => f.Status == "paid")} payments")" />
+        <Stat Label="Pending" Value="@Fmt.Money(Sum("pending"))" IconName="schedule" Color="#F59E0B" Hint="@($"{_fees.Count(f => f.Status == "pending")} not yet due")" />
+        <Stat Label="Overdue" Value="@Fmt.Money(Sum("overdue"))" IconName="warning" Color="#EF4444" Hint="@($"{_fees.Count(f => f.Status == "overdue")} past due date")" />
+    </div>
+    <div class="row mb" style="flex-wrap:wrap">
+        <div class="seg">@foreach (var f in new[] { "unpaid", "overdue", "paid", "all" }) { <button class="@(_filter == f ? "on" : "")" @onclick="() => _filter = f">@Fmt.Cap(f)</button> }</div>
+        <span class="grow"></span>
+        @if (Me.IsParent && Unpaid.Count > 1) { <button class="btn success" @onclick="() => OpenPay(Unpaid)"><Icon Name="payments" />Pay all @Fmt.Money(Unpaid.Sum(f => f.Amount))</button> }
+    </div>
+    <FeesTable Fees="Shown" ShowStudent="Me.IsAdmin">
+        <Actions Context="f">
+            @if (Me.IsAdmin)
+            {
+                <button class="btn ghost sm" @onclick="() => Remind(f)" title="Send reminder to parents"><Icon Name="notifications" />Remind</button>
+                <button class="btn ghost sm" @onclick="() => OpenPay([f])"><Icon Name="point_of_sale" />Record payment</button>
+            }
+            else
+            {
+                <button class="btn sm" @onclick="() => OpenPay([f])">Pay @Fmt.Money(f.Amount)</button>
+            }
+        </Actions>
+    </FeesTable>
+</div>
+
+<Modal Show="_pay.Count > 0" ShowChanged="_ => _pay = []" Title="@(Me.IsAdmin ? "Record payment" : "Pay fees")">
+    <ChildContent>
+        @foreach (var f in _pay)
+        {
+            <div class="list-item"><div class="grow"><b>@f.Title</b><small>@f.StudentName · due @Fmt.Date(f.Due)</small></div><b>@Fmt.Money2(f.Amount)</b></div>
+        }
+        <div class="row mt mb"><b class="grow">Total</b><span class="stat-value">@Fmt.Money2(_pay.Sum(f => f.Amount))</span></div>
+        <div class="field">
+            <span>Payment method</span>
+            <div class="seg">
+                @foreach (var m in Me.IsAdmin ? new[] { "Cash", "Bank transfer", "Cheque" } : new[] { "Card", "Bank transfer", "Mobile wallet" })
+                {
+                    <button class="@(_method == m ? "on" : "")" @onclick="() => _method = m">@m</button>
+                }
+            </div>
+        </div>
+        @if (Me.IsParent) { <div class="alert info"><Icon Name="info" />Demo checkout: no card details are collected and no money is charged.</div> }
+    </ChildContent>
+    <Footer>
+        <button class="btn ghost" @onclick="() => _pay = []">Cancel</button>
+        <button class="btn success" disabled="@(Busy || _method == "")" @onclick="Pay"><Icon Name="lock" />@(Me.IsAdmin ? "Record" : "Pay") @Fmt.Money2(_pay.Sum(f => f.Amount))</button>
+    </Footer>
+</Modal>
+
+<Modal @bind-Show="_issue" Title="Issue a fee">
+    <ChildContent>
+        <label class="field"><span>Fee name</span><input @bind="_title" placeholder="e.g. Field Trip" /></label>
+        <div class="row2">
+            <label class="field"><span>Amount ($)</span><input type="number" min="1" step="0.01" @bind="_amount" /></label>
+            <label class="field"><span>Due date</span><input type="date" @bind="_due" /></label>
+        </div>
+        <div class="field">
+            <span>Bill to</span>
+            <div class="seg mb"><button class="@(_toSection ? "on" : "")" @onclick="() => _toSection = true">Whole grade</button><button class="@(!_toSection ? "on" : "")" @onclick="() => _toSection = false">One student</button></div>
+            @if (_toSection) { <select @bind="_section">@foreach (var s in _sections) { <option value="@s">Grade @s</option> }</select> }
+            else { <select @bind="_studentId"><option value="0">Choose a student…</option>@foreach (var s in _students) { <option value="@s.Id">@s.Name · @s.Section</option> }</select> }
+        </div>
+        <div class="muted small">Parents are notified straight away.</div>
+    </ChildContent>
+    <Footer>
+        <button class="btn ghost" @onclick="() => _issue = false">Cancel</button>
+        <button class="btn" disabled="@Busy" @onclick="Issue">Issue fee</button>
+    </Footer>
+</Modal>
+
+@code {
+    List<FeeDto> _fees = [];
+    List<StudentDto> _children = [];
+    int? _childId;
+    string _filter = "unpaid", _q = "", _method = "";
+    List<FeeDto> _pay = [];
+    bool _issue, _toSection = true;
+    string _title = "", _section = "";
+    double _amount = 50;
+    DateOnly _due = Fmt.Today.AddDays(14);
+    int _studentId;
+    List<string> _sections = [];
+    List<StudentListItem> _students = [];
+    [SupplyParameterFromQuery(Name = "issue")] public string? IssueQuery { get; set; }
+
+    List<FeeDto> Unpaid => _fees.Where(f => f.Status != "paid").ToList();
+    List<FeeDto> Shown => _fees.Where(f => (_filter switch { "unpaid" => f.Status != "paid", "all" => true, var s => f.Status == s }) &&
+        (_q == "" || f.StudentName.Contains(_q, StringComparison.OrdinalIgnoreCase) || f.Title.Contains(_q, StringComparison.OrdinalIgnoreCase)))
+        .OrderBy(f => f.Status == "overdue" ? 0 : f.Status == "pending" ? 1 : 2).ThenBy(f => f.Due).ToList();
+    double Sum(string status) => _fees.Where(f => f.Status == status).Sum(f => f.Amount);
+
+    protected override bool ReloadOnChildChange => true;
+    protected override bool ReloadOn(string topic) => topic is "fees" or "students";
+
+    protected override async Task OnLoadedAsync()
+    {
+        await Task.CompletedTask;
+        if (IssueQuery == "1" && Me.IsAdmin) await OpenIssue();
+    }
+
+    protected override async Task LoadAsync()
+    {
+        if (Me.IsParent)
+        {
+            _children = (await Api.GetAsync<MeDto>("me")).Children;
+            _childId = ChildId(_children);
+        }
+        _fees = await Api.GetAsync<List<FeeDto>>(_childId == null ? "fees" : $"fees?student_id={_childId}");
+    }
+
+    void OpenPay(List<FeeDto> fees) { _method = Me.IsAdmin ? "Cash" : "Card"; _pay = fees; }
+
+    async Task Pay()
+    {
+        var fees = _pay.ToList();
+        FeeDto? last = null;
+        var ok = await Run(async () => { foreach (var f in fees) last = await Api.PostAsync<FeeDto>($"fees/{f.Id}/pay", new { Method = _method }); });
+        if (!ok) return;
+        _pay = [];
+        Ui.Show(fees.Count == 1 ? $"Payment received · receipt {last!.ReceiptNo}" : $"{fees.Count} fees paid", link: fees.Count == 1 ? $"/fees/{last!.Id}/receipt" : null);
+        if (Me.IsParent && fees.Count == 1) Nav.NavigateTo($"fees/{last!.Id}/receipt");
+    }
+
+    async Task Remind(FeeDto f) => await Run(() => Api.PostAsync($"fees/{f.Id}/remind"), $"Reminder sent to {f.StudentName}'s parents");
+
+    async Task OpenIssue()
+    {
+        _sections = (await Api.GetAsync<SectionsDto>("sections")).All;
+        _students = await Api.GetAsync<List<StudentListItem>>("students");
+        _section = _sections.FirstOrDefault() ?? "";
+        _title = "";
+        _studentId = 0;
+        _issue = true;
+    }
+
+    async Task Issue()
+    {
+        if (!_toSection && _studentId == 0) { Ui.Show("Choose a student", error: true); return; }
+        var body = new { Title = _title, Amount = _amount, Due = _due.ToString("yyyy-MM-dd"),
+            StudentId = _toSection ? (int?)null : _studentId, Section = _toSection ? _section : null };
+        if (await Run(() => Api.PostAsync("fees", body), "Fee issued · parents notified")) _issue = false;
+    }
+}

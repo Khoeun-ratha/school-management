@@ -1,0 +1,5 @@
+<span class="pill pill-@Kind">@Text</span>
+@code {
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+    [Parameter] public string Kind { get; set; } = "gray";
+}

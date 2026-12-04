@@ -1,0 +1,126 @@
+@page "/users"
+@attribute [Authorize(Roles = "admin")]
+
+<div class="page">
+    <PageHead Title="Accounts" Sub="Logins for staff, students and parents">
+        <div class="search"><Icon Name="search" /><input placeholder="Search name or email" @bind="_q" @bind:event="oninput" /></div>
+        <div class="seg">
+            @foreach (var f in new[] { "pending", "all", "admin", "teacher", "student", "parent", "disabled" })
+            {
+                <button class="@(_filter == f ? "on" : "")" @onclick="() => _filter = f">@Fmt.Cap(f)@(f == "pending" ? $" ({_items.Count(u => u.Status == "pending")})" : "")</button>
+            }
+        </div>
+    </PageHead>
+    @if (LoadError != null) { <div class="alert error">@LoadError</div> }
+    <div class="card flush table-wrap">
+        <table>
+            <thead><tr><th>Name</th><th>Login</th><th>Role</th><th>Linked to</th><th>Status</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var u in Shown)
+                {
+                    <tr>
+                        <td><div class="who"><Avatar Name="@u.Name" Small="true" /><div><b>@u.Name</b><small>@u.Phone</small></div></div></td>
+                        <td>@u.Email@if (u.LoginId != null) { <div class="muted small">ID: @u.LoginId</div> }</td>
+                        <td><Pill Text="@Fmt.Cap(u.Role)" Kind="blue" /></td>
+                        <td class="small">@(u.Linked.Count == 0 ? "–" : string.Join(", ", u.Linked))</td>
+                        <td><Pill Text="@Fmt.Cap(u.Status)" Kind="@(u.Status switch { "active" => "green", "pending" => "amber", _ => "red" })" /></td>
+                        <td class="right nowrap">
+                            @if (u.Status == "pending")
+                            {
+                                <button class="btn sm success" @onclick="() => OpenApprove(u)"><Icon Name="how_to_reg" />Review</button>
+                            }
+                            else
+                            {
+                                <button class="btn ghost sm" @onclick="() => Reset(u)" title="Reset password"><Icon Name="key" />Reset</button>
+                                @if (u.Id != Me.Id)
+                                {
+                                    <button class="btn @(u.Status == "active" ? "danger" : "ghost") sm" @onclick="() => _toggle = u">@(u.Status == "active" ? "Deactivate" : "Activate")</button>
+                                }
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        @if (!Loading && Shown.Count == 0) { <Empty Icon="how_to_reg" Title="@(_filter == "pending" ? "No account requests waiting" : "No accounts")" /> }
+    </div>
+</div>
+
+<Modal Show="_approve != null" ShowChanged="_ => _approve = null" Title="Review account request">
+    <ChildContent>
+        @if (_approve != null)
+        {
+            <div class="row mb"><Avatar Name="@_approve.Name" /><div><b>@_approve.Name</b><div class="muted small">@_approve.Email · @_approve.Phone · requested @(_approve.CreatedAt is { } c ? Fmt.Ago(c) : "")</div></div></div>
+            <label class="field">
+                <span>@(_approve.Role == "parent" ? "Link to child" : "Link to student record")</span>
+                <select @bind="_studentId">
+                    <option value="0">Choose a student…</option>
+                    @foreach (var s in _students) { <option value="@s.Id">@s.Name · @s.Section · @s.StudentNo</option> }
+                </select>
+            </label>
+            <div class="alert info"><Icon Name="info" />Check the person's identity before approving. They can log in right after approval.</div>
+        }
+    </ChildContent>
+    <Footer>
+        <button class="btn danger" @onclick="Reject">Reject</button>
+        <button class="btn success" disabled="@(_studentId == 0 || Busy)" @onclick="Approve">Approve</button>
+    </Footer>
+</Modal>
+
+<Modal Show="_toggle != null" ShowChanged="_ => _toggle = null" Title="@(_toggle?.Status == "active" ? "Deactivate account?" : "Activate account?")">
+    <ChildContent><p>@(_toggle?.Status == "active" ? $"{_toggle?.Name} will be signed out and can't log in until the account is activated again." : $"{_toggle?.Name} will be able to log in again.")</p></ChildContent>
+    <Footer>
+        <button class="btn ghost" @onclick="() => _toggle = null">Cancel</button>
+        <button class="btn @(_toggle?.Status == "active" ? "danger" : "")" @onclick="Toggle">Confirm</button>
+    </Footer>
+</Modal>
+<Credentials Items="_creds" OnClose="() => _creds = []" />
+
+@code {
+    List<UserDto> _items = [];
+    List<StudentListItem> _students = [];
+    string _q = "", _filter = "pending";
+    UserDto? _approve, _toggle;
+    int _studentId;
+    List<Credential> _creds = [];
+
+    List<UserDto> Shown => _items.Where(u =>
+        (_filter switch { "all" => true, "pending" => u.Status == "pending", "disabled" => u.Status == "disabled", var r => u.Role == r }) &&
+        (_q == "" || u.Name.Contains(_q, StringComparison.OrdinalIgnoreCase) || u.Email.Contains(_q, StringComparison.OrdinalIgnoreCase))).ToList();
+
+    protected override async Task LoadAsync()
+    {
+        _items = await Api.GetAsync<List<UserDto>>("users");
+        if (_filter == "pending" && !_items.Any(u => u.Status == "pending") && Loading) _filter = "all";
+    }
+
+    async Task OpenApprove(UserDto u)
+    {
+        _students = await Api.GetAsync<List<StudentListItem>>("students");
+        if (u.Role == "student") _students = _students.Where(s => s.LoginEmail == null).ToList();
+        _studentId = 0;
+        _approve = u;
+    }
+
+    async Task Approve()
+    {
+        if (await Run(() => Api.PostAsync($"users/{_approve!.Id}/approve", new { StudentId = _studentId }), $"{_approve!.Name} approved")) _approve = null;
+    }
+
+    async Task Reject()
+    {
+        if (await Run(() => Api.PostAsync($"users/{_approve!.Id}/status", new { Active = false }), "Request rejected")) _approve = null;
+    }
+
+    async Task Toggle()
+    {
+        var u = _toggle!;
+        if (await Run(() => Api.PostAsync($"users/{u.Id}/status", new { Active = u.Status != "active" }), u.Status == "active" ? "Account deactivated" : "Account activated")) _toggle = null;
+    }
+
+    async Task Reset(UserDto u)
+    {
+        Credential? c = null;
+        if (await Run(async () => c = await Api.PostAsync<Credential>($"users/{u.Id}/reset-password"), "Password reset")) _creds = [c!];
+    }
+}

@@ -1,0 +1,28 @@
+@page "/notifications"
+
+<div class="page" style="max-width:820px">
+    <PageHead Title="Notifications" Sub="@($"{_data?.Unread ?? 0} unread")">
+        <button class="btn ghost" disabled="@((_data?.Unread ?? 0) == 0)" @onclick="ReadAll"><Icon Name="done_all" />Mark all read</button>
+    </PageHead>
+    @if (LoadError != null) { <div class="alert error">@LoadError</div> }
+    <div class="card">
+        @foreach (var n in _data?.Items ?? [])
+        {
+            <a class="list-item @(n.Read == 0 ? "unread" : "")" href="@(n.Link?.TrimStart('/') ?? "")" @onclick="() => Read(n)">
+                <span class="icon-box sm"><Icon Name="@Fmt.NotifIcon(n.Icon)" /></span>
+                <div class="grow"><b>@n.Title</b><small>@n.Body</small></div>
+                <small class="nowrap">@Fmt.Ago(n.CreatedAt)</small>
+                @if (n.Read == 0) { <span class="dot-blue"></span> }
+            </a>
+        }
+        @if (!Loading && (_data?.Items.Count ?? 0) == 0) { <Empty Icon="notifications_off" Title="You're all caught up" /> }
+    </div>
+</div>
+
+@code {
+    NotificationsDto? _data;
+    protected override bool ReloadOn(string topic) => topic == "notifications";
+    protected override async Task LoadAsync() => _data = await Api.GetAsync<NotificationsDto>("notifications");
+    async Task ReadAll() => await Run(() => Api.PostAsync("notifications/read-all"));
+    async Task Read(NotificationDto n) { if (n.Read == 0) await Run(() => Api.PostAsync($"notifications/{n.Id}/read")); }
+}

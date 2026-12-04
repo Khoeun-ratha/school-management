@@ -1,0 +1,27 @@
+<div class="card flush table-wrap">
+    <table>
+        <thead><tr><th>Subject</th><th>Term 1</th><th>Midterm</th><th>Term 2</th><th>Average</th><th>Grade</th></tr></thead>
+        <tbody>
+            @foreach (var g in Grades)
+            {
+                <tr>
+                    <td><span class="row"><span class="icon-box sm" style="--c:@Fmt.SubjectColor(g.Subject)"><Icon Name="@Fmt.SubjectIcon(g.Subject)" /></span><b>@g.Subject</b></span></td>
+                    @if (!g.Published && ShowDraftNote)
+                    {
+                        <td colspan="5" class="muted">Results are being updated by the teacher.</td>
+                    }
+                    else
+                    {
+                        <td>@Fmt.Num(g.Term1)</td><td>@Fmt.Num(g.Mid)</td><td>@Fmt.Num(g.Term2)</td>
+                        <td><b>@Fmt.Num(g.Average)</b></td>
+                        <td><Pill Text="@g.Letter" Kind="@Fmt.GradeKind(g.Average)" /></td>
+                    }
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+@code {
+    [Parameter] public List<GradeRow> Grades { get; set; } = [];
+    [Parameter] public bool ShowDraftNote { get; set; } = true;
+}

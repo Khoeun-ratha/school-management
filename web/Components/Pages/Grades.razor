@@ -1,0 +1,135 @@
+@page "/grades"
+
+<div class="page">
+    @if (Me.IsStaff)
+    {
+        <PageHead Title="Gradebook" Sub="@($"{_book?.Subject} · Grade {_section} · edits stay private until you publish")">
+            @if (Me.IsAdmin) { <select style="width:auto" value="@_subject" @onchange="e => Change(subject: e.Value?.ToString())">@foreach (var s in _subjects) { <option>@s</option> }</select> }
+            <select style="width:auto" value="@_section" @onchange="e => Change(section: e.Value?.ToString())">@foreach (var s in _sections) { <option value="@s">Grade @s</option> }</select>
+            <button class="btn ghost" disabled="@(!_dirty || Busy)" @onclick="Save"><Icon Name="save" />Save draft</button>
+            <button class="btn" disabled="@Busy" @onclick="Publish"><Icon Name="publish" />Publish results</button>
+        </PageHead>
+        @if (LoadError != null) { <div class="alert error">@LoadError</div> }
+        @if (_book != null)
+        {
+            @if (_book.Rows.Any(r => !r.Published)) { <div class="alert warn"><Icon Name="visibility_off" />Some results are drafts. Students and parents see them after you publish.</div> }
+            <div class="card flush table-wrap">
+                <table>
+                    <thead><tr><th>Student</th><th>Term 1</th><th>Midterm</th><th>Term 2</th><th>Average</th><th>Grade</th><th>Status</th></tr></thead>
+                    <tbody>
+                        @foreach (var r in _book.Rows)
+                        {
+                            <tr>
+                                <td><div class="who"><Avatar Name="@r.Name" Small="true" /><b>@r.Name</b></div></td>
+                                <td><input type="number" min="0" max="100" step="0.5" value="@r.Term1" @onchange="e => Edit(r, 1, e.Value)" /></td>
+                                <td><input type="number" min="0" max="100" step="0.5" value="@r.Mid" @onchange="e => Edit(r, 2, e.Value)" /></td>
+                                <td><input type="number" min="0" max="100" step="0.5" value="@r.Term2" @onchange="e => Edit(r, 3, e.Value)" /></td>
+                                <td><b>@Fmt.Num(Avg(r))</b></td>
+                                <td><Pill Text="@Letter(Avg(r))" Kind="@Fmt.GradeKind(Avg(r))" /></td>
+                                <td>@if (r.Published) { <Pill Text="Published" Kind="green" /> } else { <Pill Text="Draft" Kind="amber" /> }</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    }
+    else
+    {
+        <PageHead Title="Report card" Sub="Published results">
+            <ChildPicker Children="_children" Selected="_childId" />
+            <button class="btn ghost no-print" onclick="window.print()"><Icon Name="print" />Print</button>
+        </PageHead>
+        @if (LoadError != null) { <div class="alert error">@LoadError</div> }
+        @if (_student != null)
+        {
+            <div class="card mb">
+                <div class="row" style="flex-wrap:wrap">
+                    <Avatar Name="@_student.Name" Large="true" />
+                    <div class="grow"><h2>@_student.Name</h2><div class="muted">Grade @_student.Section · @_student.StudentNo</div></div>
+                    <div class="center"><div class="muted small">GPA</div><div class="stat-value">@(_student.Gpa?.ToString("0.00") ?? "–")</div></div>
+                    <div class="center" style="margin-left:24px"><div class="muted small">Class rank</div><div class="stat-value">@(_student.Rank is null ? "–" : $"#{_student.Rank}")</div></div>
+                    <div class="center" style="margin-left:24px"><div class="muted small">Attendance</div><div class="stat-value">@Fmt.Pct(_student.Attendance.Rate)</div></div>
+                </div>
+            </div>
+            <GradesTable Grades="_student.Grades" />
+        }
+    }
+</div>
+
+@code {
+    List<string> _sections = [], _subjects = [];
+    string _section = "", _subject = "";
+    Gradebook? _book;
+    bool _dirty;
+    List<StudentDto> _children = [];
+    int? _childId;
+    StudentDetail? _student;
+
+    protected override bool ReloadOn(string topic) => !_dirty && topic is "grades" or "students";
+    protected override bool ReloadOnChildChange => true;
+
+    protected override async Task LoadAsync()
+    {
+        if (Me.IsStaff)
+        {
+            var secs = await Api.GetAsync<SectionsDto>("sections");
+            _sections = secs.Sections;
+            _subjects = secs.Subjects;
+            if (_section == "") _section = _sections.FirstOrDefault() ?? "";
+            if (_subject == "") _subject = _subjects.FirstOrDefault() ?? "";
+            if (_section == "") return;
+            _book = await Api.GetAsync<Gradebook>($"gradebook?section={ApiClient.Q(_section)}&subject={ApiClient.Q(_subject)}");
+            _dirty = false;
+        }
+        else
+        {
+            var me = await Api.GetAsync<MeDto>("me");
+            _children = me.Children;
+            _childId = Me.IsStudent ? me.Student?.Id : ChildId(_children);
+            if (_childId != null) _student = await Api.GetAsync<StudentDetail>($"students/{_childId}");
+        }
+    }
+
+    static double? Avg(GradeRow r)
+    {
+        var v = new[] { r.Term1, r.Mid, r.Term2 }.Where(x => x != null).Select(x => x!.Value).ToList();
+        return v.Count == 0 ? null : Math.Round(v.Average(), 1);
+    }
+
+    static string Letter(double? s) => s switch
+    {
+        null => "-", >= 93 => "A", >= 90 => "A-", >= 87 => "B+", >= 83 => "B", >= 80 => "B-", >= 77 => "C+", >= 73 => "C", >= 70 => "C-", >= 65 => "D", _ => "F",
+    };
+
+    void Edit(GradeRow r, int which, object? value)
+    {
+        double? v = double.TryParse(value?.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d) ? Math.Clamp(d, 0, 100) : null;
+        if (which == 1) r.Term1 = v; else if (which == 2) r.Mid = v; else r.Term2 = v;
+        r.Published = false;
+        _dirty = true;
+    }
+
+    async Task Change(string? section = null, string? subject = null)
+    {
+        if (_dirty) { Ui.Show("Save or publish your changes first", error: true); return; }
+        if (section != null) _section = section;
+        if (subject != null) _subject = subject;
+        await ReloadAsync();
+    }
+
+    Task<bool> SaveCore() => Run(() => Api.PutAsync("gradebook", new { Section = _section, Subject = _subject,
+        Rows = _book!.Rows.Select(r => new { r.StudentId, r.Term1, r.Mid, r.Term2 }) }));
+
+    async Task Save()
+    {
+        if (await SaveCore()) { _dirty = false; Ui.Show("Draft saved"); await ReloadAsync(); }
+    }
+
+    async Task Publish()
+    {
+        if (_dirty && !await SaveCore()) return;
+        _dirty = false;
+        if (await Run(() => Api.PostAsync("gradebook/publish", new { Section = _section, Subject = _subject }), "Results published · students and parents notified")) await ReloadAsync();
+    }
+}

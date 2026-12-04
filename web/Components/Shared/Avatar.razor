@@ -1,0 +1,8 @@
+<span class="avatar @(Small ? "sm" : "") @(Large ? "lg" : "")" style="background:@Color">@Fmt.Initials(Name)</span>
+@code {
+    [Parameter, EditorRequired] public string Name { get; set; } = "";
+    [Parameter] public bool Small { get; set; }
+    [Parameter] public bool Large { get; set; }
+    static readonly string[] Palette = ["#3B82FF", "#8B5CF6", "#14B8A6", "#F59E0B", "#EF4444", "#22C55E", "#EC4899", "#0EA5E9"];
+    string Color => Palette[Math.Abs(Name.Aggregate(7, (h, c) => h * 31 + c)) % Palette.Length];
+}

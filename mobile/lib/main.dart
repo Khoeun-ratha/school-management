@@ -1,0 +1,65 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'app/shell.dart';
+import 'config.dart';
+import 'data/store.dart';
+import 'screens/auth.dart';
+import 'theme.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(statusBarColor: Colors.transparent, statusBarIconBrightness: Brightness.light, systemNavigationBarColor: C.bg2));
+  // The default server is set in lib/config.dart; the user's choice on the login screen is remembered.
+  final store = AppStore(server: ServerConfig.initial.isEmpty ? null : ServerConfig.normalize(ServerConfig.initial));
+  await store.loadSettings();
+  store.checkServer();
+  runApp(EduConnectApp(store: store));
+}
+
+class EduConnectApp extends StatelessWidget {
+  const EduConnectApp({super.key, required this.store});
+  final AppStore store;
+
+  @override
+  Widget build(BuildContext context) => StoreScope(
+        store: store,
+        child: MaterialApp(
+          title: 'EduConnect',
+          debugShowCheckedModeBanner: false,
+          theme: buildTheme(),
+          navigatorKey: navigatorKey,
+          builder: (context, child) => _PhoneFrame(child: ToastHost(store: store, child: child!)),
+          home: const SplashScreen(),
+        ),
+      );
+}
+
+/// On wide screens (web/desktop preview) show the app inside a phone-sized frame.
+class _PhoneFrame extends StatelessWidget {
+  const _PhoneFrame({required this.child});
+  final Widget child;
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.of(context).size;
+    if (size.width < 600) return child;
+    return ColoredBox(
+      color: const Color(0xFF05080F),
+      child: Center(
+        child: Container(
+          width: 400,
+          height: size.height < 880 ? size.height - 32 : 860,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(44),
+            border: Border.all(color: const Color(0xFF1C2233), width: 10),
+            boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 60, offset: Offset(0, 30))],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(34),
+            child: MediaQuery(data: MediaQuery.of(context).copyWith(size: Size(380, size.height < 880 ? size.height - 52 : 840)), child: child),
+          ),
+        ),
+      ),
+    );
+  }
+}

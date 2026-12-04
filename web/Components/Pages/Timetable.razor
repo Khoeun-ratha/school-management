@@ -1,0 +1,199 @@
+@page "/timetable"
+
+<div class="page">
+    <PageHead Title="Timetable" Sub="@Sub">
+        @if (Me.IsAdmin)
+        {
+            <div class="seg">
+                <button class="@(_mode == "section" ? "on" : "")" @onclick='() => SetMode("section")'>By grade</button>
+                <button class="@(_mode == "teacher" ? "on" : "")" @onclick='() => SetMode("teacher")'>By teacher</button>
+            </div>
+            @if (_mode == "section")
+            {
+                <select style="width:auto" value="@_section" @onchange="e => Pick(section: e.Value?.ToString())">@foreach (var s in _sections) { <option value="@s">Grade @s</option> }</select>
+            }
+            else
+            {
+                <select style="width:auto" value="@_teacherId" @onchange="e => Pick(teacher: int.Parse(e.Value!.ToString()!))">@foreach (var t in _teachers) { <option value="@t.Id">@t.Name</option> }</select>
+            }
+            <button class="btn" @onclick="() => OpenNew(1, 480)"><Icon Name="add" />Add class</button>
+        }
+        else if (_sections.Count > 1)
+        {
+            <select style="width:auto" value="@_section" @onchange="e => Pick(section: e.Value?.ToString())"><option value="">All my classes</option>@foreach (var s in _sections) { <option value="@s">Grade @s</option> }</select>
+        }
+    </PageHead>
+    @if (LoadError != null) { <div class="alert error">@LoadError</div> }
+    @if (Me.IsAdmin) { <div class="muted small mb">Click a class to edit it, or an empty slot to add one. Rooms, teachers and grades are checked for clashes.</div> }
+
+    <div class="card table-wrap">
+        <div class="tt">
+            <div></div>
+            @for (var d = 1; d <= 5; d++) { <div class="tt-head @(d == (int)DateTime.Now.DayOfWeek ? "today" : "")">@Fmt.Days[d]</div> }
+            @foreach (var (s, e) in Slots)
+            {
+                <div class="tt-time">@Fmt.Clock(s)</div>
+                @for (var d = 1; d <= 5; d++)
+                {
+                    var day = d;
+                    var here = _classes.Where(c => c.Day == day && c.Start < e && c.End > s).ToList();
+                    @if (here.Count == 0)
+                    {
+                        <div class="tt-cell @(Me.IsAdmin ? "add" : "")" @onclick="() => { if (Me.IsAdmin) OpenNew(day, s); }"></div>
+                    }
+                    else
+                    {
+                        <div class="tt-cell" style="border-style:solid">
+                            @foreach (var c in here)
+                            {
+                                <div class="tt-class @(Me.IsAdmin ? "edit" : "")" style="--c:@Fmt.SubjectColor(c.Subject)" @onclick="() => { if (Me.IsAdmin) OpenEdit(c); }">
+                                    <b>@c.Subject</b>
+                                    <small>@(Me.IsTeacher || _mode == "teacher" ? $"Grade {c.Section}" : c.TeacherName) · @c.Room</small>
+                                    <small>@Fmt.Clock(c.Start)–@Fmt.Clock(c.End)</small>
+                                </div>
+                            }
+                        </div>
+                    }
+                }
+            }
+        </div>
+    </div>
+</div>
+
+<Modal @bind-Show="_edit" Title="@(_form.Id == 0 ? "Add class" : "Edit class")">
+    <ChildContent>
+        @if (_error != null) { <div class="alert error"><Icon Name="event_busy" />@_error</div> }
+        <div class="row2">
+            <label class="field"><span>Subject</span><select @bind="_form.Subject" @bind:after="SuggestTeacher">@foreach (var s in _subjects) { <option>@s</option> }</select></label>
+            <label class="field"><span>Teacher</span><select @bind="_form.TeacherId">@foreach (var t in _teachers) { <option value="@t.Id">@t.Name (@t.Subject)</option> }</select></label>
+        </div>
+        <div class="row2">
+            <label class="field"><span>Grade / section</span><select @bind="_form.Section">@foreach (var s in _sections) { <option>@s</option> }</select></label>
+            <label class="field"><span>Room</span><input @bind="_form.Room" placeholder="Room 101" /></label>
+        </div>
+        <div class="row3">
+            <label class="field"><span>Day</span><select @bind="_form.Day">@for (var d = 1; d <= 5; d++) { <option value="@d">@Fmt.Days[d]</option> }</select></label>
+            <label class="field"><span>Start</span><input type="time" @bind="_form.StartT" /></label>
+            <label class="field"><span>End</span><input type="time" @bind="_form.EndT" /></label>
+        </div>
+    </ChildContent>
+    <Footer>
+        @if (_form.Id != 0) { <button class="btn danger" style="margin-right:auto" @onclick="Delete"><Icon Name="delete" />Delete</button> }
+        <button class="btn ghost" @onclick="() => _edit = false">Cancel</button>
+        <button class="btn" disabled="@Busy" @onclick="Save">Save</button>
+    </Footer>
+</Modal>
+
+@code {
+    List<ClassDto> _classes = [];
+    List<TeacherDto> _teachers = [];
+    List<string> _sections = [], _subjects = [];
+    string _mode = "section", _section = "";
+    int _teacherId;
+    bool _edit;
+    string? _error;
+    ClassForm _form = new();
+    [SupplyParameterFromQuery(Name = "teacher")] public int? TeacherQuery { get; set; }
+
+    static readonly (int, int)[] DefaultSlots = [(480, 530), (540, 590), (610, 660), (670, 720), (780, 830), (840, 890)];
+    IEnumerable<(int, int)> Slots => DefaultSlots.Concat(_classes.Where(c => !DefaultSlots.Any(s => c.Start < s.Item2 && c.End > s.Item1)).Select(c => (c.Start, c.End)))
+        .Distinct().OrderBy(s => s.Item1);
+
+    string Sub => Me.IsAdmin
+        ? (_mode == "section" ? $"Grade {_section} · weekly schedule" : $"{_teachers.FirstOrDefault(t => t.Id == _teacherId)?.Name} · weekly schedule")
+        : Me.IsTeacher ? "Your weekly teaching schedule" : "Weekly class schedule";
+
+    bool _queryApplied;
+
+    protected override bool ReloadOnChildChange => true;
+
+    protected override async Task LoadAsync()
+    {
+        if (!_queryApplied && TeacherQuery != null) { _mode = "teacher"; _teacherId = TeacherQuery.Value; }
+        _queryApplied = true;
+        var secs = await Api.GetAsync<SectionsDto>("sections");
+        _subjects = secs.Subjects;
+        _sections = Me.IsAdmin ? secs.All : secs.Sections;
+        if (Me.IsAdmin)
+        {
+            _teachers = await Api.GetAsync<List<TeacherDto>>("teachers");
+            if (_section == "") _section = _sections.FirstOrDefault() ?? "";
+            if (_teacherId == 0) _teacherId = _teachers.FirstOrDefault()?.Id ?? 0;
+            _classes = await Api.GetAsync<List<ClassDto>>(_mode == "section" ? $"classes?section={ApiClient.Q(_section)}" : $"classes?teacher_id={_teacherId}");
+        }
+        else if (Me.IsParent && _section == "")
+        {
+            var me = await Api.GetAsync<MeDto>("me");
+            var child = me.Children.FirstOrDefault(c => c.Id == ChildId(me.Children));
+            _classes = await Api.GetAsync<List<ClassDto>>(child == null ? "classes" : $"classes?section={ApiClient.Q(child.Section)}");
+        }
+        else
+        {
+            var all = await Api.GetAsync<List<ClassDto>>("classes");
+            _classes = _section == "" ? all : all.Where(c => c.Section == _section).ToList();
+        }
+    }
+
+    async Task SetMode(string m) { _mode = m; await ReloadAsync(); }
+    async Task Pick(string? section = null, int? teacher = null)
+    {
+        if (section != null) _section = section;
+        if (teacher != null) _teacherId = teacher.Value;
+        await ReloadAsync();
+    }
+
+    void OpenNew(int day, int start)
+    {
+        var t = _mode == "teacher" ? _teachers.FirstOrDefault(x => x.Id == _teacherId) : _teachers.FirstOrDefault();
+        _form = new()
+        {
+            Day = day, StartT = new TimeOnly(start / 60, start % 60), EndT = new TimeOnly((start + 50) / 60, (start + 50) % 60),
+            Section = _mode == "section" ? _section : _sections.FirstOrDefault() ?? "", Subject = t?.Subject ?? _subjects.FirstOrDefault() ?? "",
+            TeacherId = t?.Id ?? 0, Room = _section == "11-B" ? "Room 204" : "Room 101",
+        };
+        _error = null;
+        _edit = true;
+    }
+
+    void OpenEdit(ClassDto c)
+    {
+        _form = new() { Id = c.Id, Subject = c.Subject, TeacherId = c.TeacherId, Section = c.Section, Room = c.Room, Day = c.Day,
+            StartT = new TimeOnly(c.Start / 60, c.Start % 60), EndT = new TimeOnly(c.End / 60, c.End % 60) };
+        _error = null;
+        _edit = true;
+    }
+
+    void SuggestTeacher()
+    {
+        var t = _teachers.FirstOrDefault(x => x.Subject == _form.Subject);
+        if (t != null) _form.TeacherId = t.Id;
+    }
+
+    async Task Save()
+    {
+        _error = null;
+        var body = new { _form.Subject, _form.TeacherId, _form.Section, _form.Room, _form.Day,
+            Start = _form.StartT.Hour * 60 + _form.StartT.Minute, End = _form.EndT.Hour * 60 + _form.EndT.Minute };
+        try
+        {
+            Busy = true;
+            if (_form.Id == 0) await Api.PostAsync("classes", body); else await Api.PutAsync($"classes/{_form.Id}", body);
+            _edit = false;
+            Ui.Show($"{_form.Subject} ({_form.Section}) saved");
+        }
+        catch (ApiException ex) { _error = ex.Message; }
+        finally { Busy = false; }
+    }
+
+    async Task Delete()
+    {
+        if (await Run(() => Api.DeleteAsync($"classes/{_form.Id}"), "Class removed")) _edit = false;
+    }
+
+    class ClassForm
+    {
+        public int Id, TeacherId, Day = 1;
+        public string Subject = "", Section = "", Room = "";
+        public TimeOnly StartT = new(8, 0), EndT = new(8, 50);
+    }
+}

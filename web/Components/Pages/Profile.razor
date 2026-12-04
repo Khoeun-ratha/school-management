@@ -1,0 +1,63 @@
+@page "/profile"
+
+<div class="page" style="max-width:820px">
+    <PageHead Title="My profile" />
+    @if (LoadError != null) { <div class="alert error">@LoadError</div> }
+    @if (_me != null)
+    {
+        <div class="card mb">
+            <div class="row">
+                <Avatar Name="@_me.Name" Large="true" />
+                <div class="grow"><h2>@_me.Name</h2><div class="muted">@Fmt.Cap(_me.Role)@(_me.Teacher != null ? $" · {_me.Teacher.Subject}" : "")@(_me.Student != null ? $" · Grade {_me.Student.Section} · {_me.Student.StudentNo}" : "")</div></div>
+            </div>
+            @if (_me.Children.Count > 0)
+            {
+                <div class="mt">
+                    <div class="muted small mb">My children</div>
+                    @foreach (var c in _me.Children)
+                    {
+                        <a class="list-item" href="students/@c.Id"><Avatar Name="@c.Name" Small="true" /><div class="grow"><b>@c.Name</b><small>Grade @c.Section · @c.StudentNo</small></div></a>
+                    }
+                </div>
+            }
+        </div>
+        <div class="grid g2">
+            <div class="card">
+                <h2 class="mb">Contact details</h2>
+                <label class="field"><span>Email (login)</span><input type="email" @bind="_email" /></label>
+                <label class="field"><span>Phone</span><input @bind="_phone" /></label>
+                <button class="btn" disabled="@Busy" @onclick="SaveProfile">Save changes</button>
+            </div>
+            <div class="card">
+                <h2 class="mb">Change password</h2>
+                <label class="field"><span>Current password</span><input type="password" @bind="_cur" autocomplete="current-password" /></label>
+                <label class="field"><span>New password</span><input type="password" @bind="_new" autocomplete="new-password" /></label>
+                <label class="field"><span>Confirm new password</span><input type="password" @bind="_confirm" autocomplete="new-password" /></label>
+                <button class="btn" disabled="@Busy" @onclick="ChangePassword">Update password</button>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    MeDto? _me;
+    string _email = "", _phone = "", _cur = "", _new = "", _confirm = "";
+
+    protected override bool ReloadOn(string topic) => topic == "users";
+
+    protected override async Task LoadAsync()
+    {
+        _me = await Api.GetAsync<MeDto>("me");
+        _email = _me.Email;
+        _phone = _me.Phone ?? "";
+    }
+
+    async Task SaveProfile() => await Run(() => Api.PutAsync("me", new { Email = _email.Trim(), Phone = _phone.Trim() }), "Profile saved");
+
+    async Task ChangePassword()
+    {
+        if (_new.Length < 6) { Ui.Show("Use at least 6 characters for the new password", error: true); return; }
+        if (_new != _confirm) { Ui.Show("The new passwords don't match", error: true); return; }
+        if (await Run(() => Api.PostAsync("me/password", new { Current = _cur, New = _new }), "Password changed")) _cur = _new = _confirm = "";
+    }
+}

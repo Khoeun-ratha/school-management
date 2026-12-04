@@ -1,0 +1,174 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject LiveBus Bus
+@inject ApiServer Server
+@inject UiState Ui
+@inject ApiClient Api
+@inject NavigationManager Nav
+
+<div class="shell @(_menuOpen ? "menu-open" : "")">
+    <aside class="sidebar">
+        <a class="brand" href="/">
+            <span class="brand-logo"><Icon Name="school" /></span>
+            <span><b>EduConnect</b><small>School Management</small></span>
+        </a>
+        <nav @onclick="() => _menuOpen = false">
+            @foreach (var (href, icon, label, badge) in NavItems())
+            {
+                <NavLink class="nav-item" href="@href" Match="@(href == "" ? NavLinkMatch.All : NavLinkMatch.Prefix)">
+                    <Icon Name="@icon" /><span>@label</span>
+                    @if (badge > 0) { <span class="badge">@badge</span> }
+                </NavLink>
+            }
+        </nav>
+        <div class="sidebar-foot">
+            <NavLink class="nav-item" href="profile"><Icon Name="manage_accounts" /><span>My Profile</span></NavLink>
+            <form method="post" action="/account/logout">
+                <AntiforgeryToken />
+                <button class="nav-item logout" type="submit"><Icon Name="logout" /><span>Log out</span></button>
+            </form>
+        </div>
+    </aside>
+    <div class="scrim" @onclick="() => _menuOpen = false"></div>
+
+    <div class="main">
+        <header class="topbar">
+            <button class="icon-btn hamburger" @onclick="() => _menuOpen = !_menuOpen" title="Menu"><Icon Name="menu" /></button>
+            <div class="live @(Bus.Connected ? "on" : "")" title="@(Bus.Connected ? "Live updates connected" : "Can't reach the API") · @Server.Url">
+                <span class="dot"></span>@(Bus.Connected ? "Live" : "Offline") · @Server.Label
+            </div>
+            <div class="grow"></div>
+            <a class="icon-btn" href="messages" title="Messages">
+                <Icon Name="chat" />@if (_msgs > 0) { <span class="count">@_msgs</span> }
+            </a>
+            <a class="icon-btn" href="notifications" title="Notifications">
+                <Icon Name="notifications" />@if (_unread > 0) { <span class="count">@_unread</span> }
+            </a>
+            <a class="user-chip" href="profile">
+                <Avatar Name="@_me.Name" Small="true" />
+                <span><b>@_me.Name</b><small>@Fmt.Cap(_me.Role)</small></span>
+            </a>
+        </header>
+        <main>@Body</main>
+    </div>
+
+    <div class="toasts">
+        @foreach (var t in Ui.Toasts.ToList())
+        {
+            <div class="toast @(t.Error ? "error" : "")" @onclick="() => OpenToast(t)">
+                <Icon Name="@(t.Error ? "error" : t.Title != null ? "notifications_active" : "check_circle")" />
+                <div class="grow">
+                    @if (t.Title != null) { <b>@t.Title</b> }
+                    <div>@t.Text</div>
+                </div>
+            </div>
+        }
+    </div>
+</div>
+
+<div id="blazor-error-ui" data-nosnippet>
+    Something went wrong. <a href="." class="reload">Reload</a> <span class="dismiss">🗙</span>
+</div>
+
+@code {
+    [CascadingParameter] Task<AuthenticationState>? AuthState { get; set; }
+    CurrentUser _me = new(0, "", "", "");
+    int _unread, _msgs, _leaves, _accounts;
+    bool _menuOpen;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (AuthState != null) _me = CurrentUser.From((await AuthState).User);
+        Bus.Changed += OnChanged;
+        Bus.Notified += OnNotified;
+        Bus.ConnectionChanged += OnConnection;
+        Ui.Changed += OnUi;
+        await LoadCounts();
+    }
+
+    async Task LoadCounts()
+    {
+        if (_me.Id == 0) return;
+        try
+        {
+            var n = await Api.GetAsync<NotificationsDto>("notifications");
+            _unread = n.Unread;
+            _msgs = n.UnreadMessages;
+            if (_me.IsStaff)
+            {
+                var d = await Api.GetAsync<DashboardDto>("dashboard");
+                _leaves = d.PendingLeaves;
+                _accounts = d.PendingAccounts;
+            }
+        }
+        catch (ApiException) { }
+    }
+
+    IEnumerable<(string, string, string, int)> NavItems()
+    {
+        yield return ("", "dashboard", "Dashboard", 0);
+        switch (_me.Role)
+        {
+            case "admin":
+                yield return ("students", "groups", "Students", 0);
+                yield return ("teachers", "badge", "Teachers", 0);
+                yield return ("users", "manage_accounts", "Accounts", _accounts);
+                yield return ("timetable", "calendar_month", "Timetable", 0);
+                yield return ("attendance", "fact_check", "Attendance", 0);
+                yield return ("grades", "grade", "Grades", 0);
+                yield return ("fees", "payments", "Fees", 0);
+                yield return ("leaves", "event_busy", "Leave requests", _leaves);
+                yield return ("reports", "monitoring", "Reports", 0);
+                break;
+            case "teacher":
+                yield return ("attendance", "fact_check", "Take attendance", 0);
+                yield return ("students", "groups", "My students", 0);
+                yield return ("assignments", "assignment", "Assignments", 0);
+                yield return ("grades", "grade", "Gradebook", 0);
+                yield return ("timetable", "calendar_month", "Timetable", 0);
+                yield return ("leaves", "event_busy", "Leave requests", _leaves);
+                break;
+            case "student":
+                yield return ("timetable", "calendar_month", "Timetable", 0);
+                yield return ("tasks", "assignment", "Homework", 0);
+                yield return ("grades", "grade", "My grades", 0);
+                yield return ("attendance", "fact_check", "Attendance", 0);
+                yield return ("leaves", "event_busy", "Leave", 0);
+                break;
+            case "parent":
+                yield return ("attendance", "fact_check", "Attendance", 0);
+                yield return ("tasks", "assignment", "Homework", 0);
+                yield return ("grades", "grade", "Report card", 0);
+                yield return ("fees", "payments", "Fees", 0);
+                yield return ("leaves", "event_busy", "Leave requests", 0);
+                yield return ("timetable", "calendar_month", "Timetable", 0);
+                break;
+        }
+        yield return ("announcements", "campaign", "Announcements", 0);
+        yield return ("events", "event", "Events", 0);
+        yield return ("messages", "chat", "Messages", _msgs);
+    }
+
+    void OpenToast(Toast t)
+    {
+        Ui.Dismiss(t.Id);
+        if (t.Link != null) Nav.NavigateTo(t.Link.TrimStart('/'));
+    }
+
+    void OnChanged(string topic) => _ = InvokeAsync(async () => { await LoadCounts(); StateHasChanged(); });
+    void OnConnection() => _ = InvokeAsync(StateHasChanged);
+    void OnUi() => _ = InvokeAsync(StateHasChanged);
+
+    void OnNotified(LiveNotice n)
+    {
+        if (n.UserId == _me.Id) Ui.Show(n.Body, link: n.Link, title: n.Title);
+    }
+
+    public void Dispose()
+    {
+        Bus.Changed -= OnChanged;
+        Bus.Notified -= OnNotified;
+        Bus.ConnectionChanged -= OnConnection;
+        Ui.Changed -= OnUi;
+    }
+}

@@ -1,0 +1,68 @@
+@page "/tasks/{Id:int}"
+@attribute [Authorize(Roles = "student,parent")]
+
+<div class="page" style="max-width:820px">
+    <a class="muted small" href="tasks"><Icon Name="arrow_back" /> Homework</a>
+    @if (LoadError != null) { <div class="alert error mt">@LoadError</div> }
+    @if (A != null)
+    {
+        var s = A.Submission;
+        <PageTitle>@A.Title · EduConnect</PageTitle>
+        <div class="card mt">
+            <div class="row">
+                <span class="icon-box" style="--c:@Fmt.SubjectColor(A.Subject)"><Icon Name="@Fmt.SubjectIcon(A.Subject)" /></span>
+                <div class="grow"><h1>@A.Title</h1><div class="muted">@A.Subject · @A.TeacherName · @A.MaxScore pts</div></div>
+            </div>
+            <dl class="kv mt"><dt>Due</dt><dd>@Fmt.DateTimeShort(A.Due) <span class="muted">(@Fmt.Due(A.Due))</span></dd></dl>
+            @if (!string.IsNullOrWhiteSpace(A.Description)) { <p>@A.Description</p> }
+        </div>
+
+        <div class="card mt">
+            @if (s?.Score != null)
+            {
+                <h2>Graded</h2>
+                <div class="stat-value green-t mt">@s.Score / @A.MaxScore</div>
+                @if (!string.IsNullOrEmpty(s.Feedback)) { <p><b>Teacher's feedback:</b> @s.Feedback</p> }
+                <div class="muted small">Your work: @s.Text</div>
+            }
+            else if (Me.IsParent)
+            {
+                <h2>Status</h2>
+                <p>@(s == null ? (A.Due < DateTime.Now ? "Not turned in, and the due date has passed." : "Not turned in yet.") : $"Turned in {Fmt.DateTimeShort(s.SubmittedAt)}. Waiting for the teacher to grade it.")</p>
+                <a class="btn ghost" href="messages/@TeacherUserId"><Icon Name="chat" />Message the teacher</a>
+            }
+            else
+            {
+                <h2>@(s == null ? "Your work" : "Turned in")</h2>
+                @if (s != null) { <div class="muted small mb">Turned in @Fmt.DateTimeShort(s.SubmittedAt). You can update it until it's graded.</div> }
+                @if (A.Due < DateTime.Now && s == null) { <div class="alert warn"><Icon Name="schedule" />This is past the due date. It will be marked late.</div> }
+                <textarea @bind="_text" placeholder="Type your answer or describe what you're turning in…" style="min-height:160px"></textarea>
+                <div class="row mt"><span class="grow"></span><button class="btn" disabled="@(Busy || string.IsNullOrWhiteSpace(_text))" @onclick="TurnIn"><Icon Name="upload" />@(s == null ? "Turn in" : "Update")</button></div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public int Id { get; set; }
+    AssignmentDto? A;
+    string _text = "";
+    int? TeacherUserId;
+
+    protected override bool ReloadOn(string topic) => topic == "assignments" && string.IsNullOrEmpty(_text);
+    protected override bool ReloadOnChildChange => true;
+
+    protected override async Task LoadAsync()
+    {
+        int? child = null;
+        if (Me.IsParent) child = ChildId((await Api.GetAsync<MeDto>("me")).Children);
+        A = await Api.GetAsync<AssignmentDto>(child == null ? $"assignments/{Id}" : $"assignments/{Id}?student_id={child}");
+        _text = A.Submission?.Score == null ? A.Submission?.Text ?? _text : "";
+        if (Me.IsParent) TeacherUserId = (await Api.GetAsync<List<TeacherDto>>("teachers")).FirstOrDefault(t => t.Id == A.TeacherId)?.UserId;
+    }
+
+    async Task TurnIn()
+    {
+        if (await Run(() => Api.PostAsync($"assignments/{Id}/submit", new { Text = _text }), "Turned in · your teacher has been notified")) await ReloadAsync();
+    }
+}

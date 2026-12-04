@@ -1,0 +1,97 @@
+@page "/login"
+@inject ApiClient Api
+@inject NavigationManager Nav
+
+<PageTitle>Log in · EduConnect</PageTitle>
+<div class="auth-card">
+    <h1>Welcome back</h1>
+    <p class="muted">Sign in with your school email or student ID.</p>
+
+    @if (_error != null) { <div class="alert error"><Icon Name="error" /> @_error</div> }
+
+    <EditForm Model="Input!" method="post" OnValidSubmit="SignInAsync" FormName="login" Enhance="false">
+        <DataAnnotationsValidator />
+        <label class="field">
+            <span>Email or Student ID</span>
+            <InputText @bind-Value="Input.Login" autocomplete="username" placeholder="you@school.edu" />
+            <ValidationMessage For="() => Input.Login" />
+        </label>
+        <label class="field">
+            <span>Password</span>
+            <InputText type="password" @bind-Value="Input.Password" autocomplete="current-password" placeholder="Password" />
+            <ValidationMessage For="() => Input.Password" />
+        </label>
+        <input type="hidden" name="ReturnUrl" value="@ReturnUrl" />
+        <button class="btn block" type="submit">Log in</button>
+    </EditForm>
+
+    <div class="demo">
+        <div class="demo-head"><Icon Name="key" /> Demo accounts <span class="muted small">click to fill</span></div>
+        @foreach (var (role, icon, login, pw) in Demo)
+        {
+            <a class="demo-row" href="login?demo=@role&returnUrl=@Uri.EscapeDataString(ReturnUrl ?? "")">
+                <span class="icon-box sm"><Icon Name="@icon" /></span>
+                <span class="grow"><b>@Fmt.Cap(role)</b><small>@login</small></span>
+                <code>@pw</code>
+            </a>
+        }
+    </div>
+    <p class="center muted">New parent or student? <a href="register">Request an account</a></p>
+</div>
+
+@code {
+    [CascadingParameter] HttpContext HttpContext { get; set; } = default!;
+    [SupplyParameterFromForm] LoginInput? Input { get; set; }
+    [SupplyParameterFromQuery] string? ReturnUrl { get; set; }
+    [SupplyParameterFromQuery(Name = "demo")] string? DemoRole { get; set; }
+    string? _error;
+
+    static readonly (string, string, string, string)[] Demo =
+    [
+        ("admin", "shield_person", "admin@educonnect.edu", "admin123"),
+        ("teacher", "co_present", "teacher@educonnect.edu", "teacher123"),
+        ("student", "school", "STU-2024-0891", "student123"),
+        ("parent", "family_restroom", "parent@educonnect.edu", "parent123"),
+    ];
+
+    protected override void OnInitialized()
+    {
+        Input ??= new();
+        if (HttpMethods.IsGet(HttpContext.Request.Method) && DemoRole != null)
+        {
+            var d = Demo.FirstOrDefault(x => x.Item1 == DemoRole);
+            if (d.Item1 != null) { Input.Login = d.Item3; Input.Password = d.Item4; }
+        }
+    }
+
+    async Task SignInAsync()
+    {
+        try
+        {
+            var r = await Api.PostAsync<LoginResult>("auth/login", new { Login = Input!.Login.Trim(), Password = Input.Password });
+            var claims = new List<Claim>
+            {
+                new(ClaimTypes.NameIdentifier, r.User.Id.ToString()),
+                new(ClaimTypes.Name, r.User.Name),
+                new(ClaimTypes.Role, r.User.Role),
+                new(ClaimTypes.Email, r.User.Email),
+                new(ApiClient.TokenClaim, r.Token),
+            };
+            var id = new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme);
+            await HttpContext.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(id),
+                new AuthenticationProperties { IsPersistent = true });
+            var back = ReturnUrl;
+            Nav.NavigateTo(!string.IsNullOrEmpty(back) && back.StartsWith('/') && !back.StartsWith("//") ? back : "/", forceLoad: true);
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    sealed class LoginInput
+    {
+        [Required(ErrorMessage = "Enter your email or student ID")] public string Login { get; set; } = "";
+        [Required(ErrorMessage = "Enter your password")] public string Password { get; set; } = "";
+    }
+}

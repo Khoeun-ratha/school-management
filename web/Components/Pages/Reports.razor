@@ -1,0 +1,64 @@
+@page "/reports"
+@attribute [Authorize(Roles = "admin")]
+
+<div class="page">
+    <PageHead Title="Reports" Sub="Last 30 days">
+        <button class="btn ghost no-print" onclick="window.print()"><Icon Name="print" />Print</button>
+    </PageHead>
+    @if (LoadError != null) { <div class="alert error">@LoadError</div> }
+    @if (R != null)
+    {
+        <div class="card mb">
+            <div class="card-head"><h2>Daily attendance rate</h2><span class="muted small">hover a bar for details</span></div>
+            <div class="chart">
+                @foreach (var p in R.AttendanceTrend)
+                {
+                    <div style="height:@(Math.Max(4, (p.Rate - 50) * 2))%" data-tip="@($"{Fmt.Short(p.Date)}: {p.Rate:0.#}%")"></div>
+                }
+            </div>
+            <div class="row small muted"><span class="grow">@(R.AttendanceTrend.FirstOrDefault() is { } first ? Fmt.Short(first.Date) : "")</span><span>@(R.AttendanceTrend.LastOrDefault() is { } last ? Fmt.Short(last.Date) : "")</span></div>
+        </div>
+        <div class="grid g2">
+            <div class="card">
+                <h2 class="mb">Attendance by grade</h2>
+                @foreach (var s in R.AttendanceBySection)
+                {
+                    <div class="hbar"><span>Grade @s.Section <small class="muted">(@s.Students)</small></span><div class="bar" style="--c:var(--green)"><span style="width:@(s.Rate ?? 0)%"></span></div><b class="right">@Fmt.Pct(s.Rate)</b></div>
+                }
+            </div>
+            <div class="card">
+                <h2 class="mb">Average score by subject</h2>
+                @foreach (var s in R.Subjects)
+                {
+                    <div class="hbar"><span>@s.Subject</span><div class="bar" style="--c:@Fmt.SubjectColor(s.Subject)"><span style="width:@(s.Average ?? 0)%"></span></div><b class="right">@Fmt.Num(s.Average)</b></div>
+                }
+            </div>
+            <div class="card">
+                <h2 class="mb">Fee collection</h2>
+                @foreach (var f in R.FeesByTitle)
+                {
+                    <div class="hbar"><span>@f.Title</span><div class="bar" style="--c:var(--green)"><span style="width:@(f.Billed == 0 ? 0 : f.Collected * 100 / f.Billed)%"></span></div><b class="right small">@Fmt.Money(f.Collected)</b></div>
+                }
+                <div class="muted small">Collected @Fmt.Money(R.FeesByTitle.Sum(f => f.Collected)) of @Fmt.Money(R.FeesByTitle.Sum(f => f.Billed)) billed</div>
+            </div>
+            <div class="card">
+                <h2 class="mb">Top students</h2>
+                @foreach (var (s, i) in R.TopStudents.Select((s, i) => (s, i)))
+                {
+                    <div class="list-item"><b style="width:22px">@(i + 1)</b><Avatar Name="@s.Name" Small="true" /><div class="grow"><b>@s.Name</b><small>Grade @s.Section</small></div><b>@s.Average.ToString("0.#")</b></div>
+                }
+                <h2 class="mb mt">Most absences</h2>
+                @foreach (var s in R.Absentees30d)
+                {
+                    <div class="list-item"><Avatar Name="@s.Name" Small="true" /><div class="grow"><b>@s.Name</b><small>Grade @s.Section</small></div><Pill Text="@($"{s.Days} days")" Kind="red" /></div>
+                }
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    ReportsDto? R;
+    protected override bool ReloadOn(string topic) => topic is "attendance" or "fees" or "grades" or "students";
+    protected override async Task LoadAsync() => R = await Api.GetAsync<ReportsDto>("reports");
+}

@@ -1,0 +1,14 @@
+<div class="card">
+    <div class="card-head"><h2>Announcements</h2><a href="announcements">All</a></div>
+    @if (Items.Count == 0) { <div class="muted">No announcements.</div> }
+    @foreach (var a in Items)
+    {
+        <a class="list-item" href="announcements">
+            <span class="icon-box sm purple"><Icon Name="campaign" /></span>
+            <div class="grow"><b>@a.Title</b><small>@a.AuthorName · @Fmt.Ago(a.CreatedAt)</small></div>
+        </a>
+    }
+</div>
+@code {
+    [Parameter] public List<AnnouncementDto> Items { get; set; } = [];
+}

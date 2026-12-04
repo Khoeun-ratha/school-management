@@ -1,0 +1,15 @@
+@* Lets a parent with several children choose whose information to show. *@
+@if (Children.Count > 1)
+{
+    <div class="seg">
+        @foreach (var c in Children)
+        {
+            <button class="@(c.Id == Selected ? "on" : "")" @onclick="() => Ui.SelectChild(c.Id)">@c.Name</button>
+        }
+    </div>
+}
+@code {
+    [Inject] UiState Ui { get; set; } = default!;
+    [Parameter] public List<StudentDto> Children { get; set; } = [];
+    [Parameter] public int? Selected { get; set; }
+}

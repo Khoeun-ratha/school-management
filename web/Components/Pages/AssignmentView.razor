@@ -1,0 +1,76 @@
+@page "/assignments/{Id:int}"
+@attribute [Authorize(Roles = "teacher,admin")]
+
+<div class="page">
+    <a class="muted small" href="assignments"><Icon Name="arrow_back" /> Assignments</a>
+    @if (LoadError != null) { <div class="alert error mt">@LoadError</div> }
+    @if (A != null)
+    {
+        <PageTitle>@A.Title · EduConnect</PageTitle>
+        <div class="card mt">
+            <div class="row">
+                <span class="icon-box" style="--c:@Fmt.SubjectColor(A.Subject)"><Icon Name="assignment" /></span>
+                <div class="grow"><h1>@A.Title</h1><div class="muted">@A.Subject · Grade @A.Section · due @Fmt.DateTimeShort(A.Due) · @A.MaxScore pts</div></div>
+                <Pill Text="@Fmt.Due(A.Due)" Kind="@(A.Due < DateTime.Now ? "gray" : "blue")" />
+            </div>
+            @if (!string.IsNullOrWhiteSpace(A.Description)) { <p>@A.Description</p> }
+            <div class="row small"><Pill Text="@($"{A.Submitted}/{A.Students} turned in")" Kind="blue" /><Pill Text="@($"{A.Graded} graded")" Kind="green" /><Pill Text="@($"{A.Students - A.Submitted} missing")" Kind="red" /></div>
+        </div>
+        <div class="card flush table-wrap mt">
+            <table>
+                <thead><tr><th>Student</th><th>Turned in</th><th>Work</th><th>Score</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var r in A.Roster.OrderBy(r => r.Submission == null ? 2 : r.Submission.Score == null ? 0 : 1))
+                    {
+                        var s = r.Submission;
+                        <tr>
+                            <td><div class="who"><Avatar Name="@r.Name" Small="true" /><b>@r.Name</b></div></td>
+                            <td>@if (s == null) { <Pill Text="Missing" Kind="red" /> } else { <span>@Fmt.DateTimeShort(s.SubmittedAt)</span> @if (s.SubmittedAt > A.Due) { <Pill Text="Late" Kind="amber" /> } }</td>
+                            <td class="small" style="max-width:320px">@s?.Text</td>
+                            <td>@if (s?.Score != null) { <b>@s.Score/@A.MaxScore</b> <div class="muted small">@s.Feedback</div> }</td>
+                            <td class="right">
+                                @if (s != null) { <button class="btn sm @(s.Score == null ? "" : "ghost")" @onclick="() => OpenGrade(r)">@(s.Score == null ? "Grade" : "Regrade")</button> }
+                                else { <a class="btn ghost sm" href="students/@r.StudentId">Profile</a> }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</div>
+
+<Modal Show="_grading != null" ShowChanged="_ => _grading = null" Title="@($"Grade · {_grading?.Name}")">
+    <ChildContent>
+        <div class="card mb" style="background:var(--bg2)">@_grading?.Submission?.Text</div>
+        <label class="field"><span>Score (out of @A?.MaxScore)</span><input type="number" min="0" max="@A?.MaxScore" @bind="_score" /></label>
+        <label class="field"><span>Feedback</span><textarea @bind="_feedback" placeholder="Optional comment for the student"></textarea></label>
+        <div class="muted small">The student and their parents are notified.</div>
+    </ChildContent>
+    <Footer>
+        <button class="btn ghost" @onclick="() => _grading = null">Cancel</button>
+        <button class="btn" disabled="@Busy" @onclick="SaveGrade">Save grade</button>
+    </Footer>
+</Modal>
+
+@code {
+    [Parameter] public int Id { get; set; }
+    AssignmentDto? A;
+    RosterRow? _grading;
+    int _score;
+    string _feedback = "";
+
+    protected override async Task LoadAsync() => A = await Api.GetAsync<AssignmentDto>($"assignments/{Id}");
+
+    void OpenGrade(RosterRow r)
+    {
+        _grading = r;
+        _score = r.Submission?.Score ?? A!.MaxScore;
+        _feedback = r.Submission?.Feedback ?? "";
+    }
+
+    async Task SaveGrade()
+    {
+        if (await Run(() => Api.PostAsync($"submissions/{_grading!.Submission!.Id}/grade", new { Score = _score, Feedback = _feedback }), $"Graded {_grading!.Name}")) _grading = null;
+    }
+}

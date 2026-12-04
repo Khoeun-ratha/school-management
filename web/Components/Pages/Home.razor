@@ -1,0 +1,200 @@
+@page "/"
+
+@if (Loading) { <div class="loading">Loading dashboard…</div> }
+else if (LoadError != null) { <div class="page"><div class="alert error"><Icon Name="cloud_off" /> @LoadError</div></div> }
+else if (D != null)
+{
+    <div class="page">
+        <PageHead Title="@($"{Greeting}, {Me.Name.Split(' ')[0]}")" Sub="@DateTime.Now.ToString("dddd, MMMM d, yyyy")">
+            @if (Me.IsAdmin) { <a class="btn" href="students?add=1"><Icon Name="person_add" />Enrol student</a> }
+            @if (Me.IsTeacher) { <a class="btn" href="attendance"><Icon Name="fact_check" />Take attendance</a> }
+            @if (Me.IsParent) { <a class="btn" href="leaves?new=1"><Icon Name="event_busy" />Request leave</a> }
+            @if (Me.IsStudent) { <a class="btn" href="tasks"><Icon Name="assignment" />My homework</a> }
+        </PageHead>
+
+        @if (Me.IsAdmin)
+        {
+            @if (D.PendingAccounts > 0 || D.PendingLeaves > 0)
+            {
+                <div class="alert warn">
+                    <Icon Name="pending_actions" />
+                    <span class="grow">
+                        @if (D.PendingAccounts > 0) { <a href="users"><b>@D.PendingAccounts account request(s)</b></a> }
+                        @if (D.PendingAccounts > 0 && D.PendingLeaves > 0) { <span> and </span> }
+                        @if (D.PendingLeaves > 0) { <a href="leaves"><b>@D.PendingLeaves leave request(s)</b></a> }
+                        <span> waiting for approval.</span>
+                    </span>
+                </div>
+            }
+            <div class="grid g4">
+                <Stat Label="Students" Value="@D.Students.ToString()" IconName="groups" Href="students" />
+                <Stat Label="Teachers" Value="@D.Teachers.ToString()" IconName="badge" Color="#F59E0B" Href="teachers" />
+                <Stat Label="Attendance (30 days)" Value="@Fmt.Pct(D.AttendanceRate)" IconName="fact_check" Color="#22C55E" Hint="@($"Today: {D.MarkedToday} marked · {D.AbsentToday} absent")" Href="reports" />
+                <Stat Label="Weekly classes" Value="@D.Classes.ToString()" IconName="calendar_month" Color="#8B5CF6" Href="timetable" />
+            </div>
+            <div class="split mt">
+                <div class="stack">
+                    <div class="card">
+                        <div class="card-head"><h2>Fee collection</h2><a href="fees">Manage fees</a></div>
+                        <div class="row">
+                            <div class="grow"><div class="muted">Collected</div><div class="stat-value">@Fmt.Money(D.Collected)</div></div>
+                            <div class="right"><div class="muted">Outstanding</div><div class="stat-value amber-t">@Fmt.Money(D.Outstanding)</div></div>
+                        </div>
+                        <div class="bar mt" style="--c:var(--green)"><span style="width:@Pct(D.Collected, D.Collected + D.Outstanding)%"></span></div>
+                        <div class="muted small mt">@Pct(D.Collected, D.Collected + D.Outstanding)% collected · <span class="red-t">@D.OverdueCount overdue</span></div>
+                    </div>
+                    <div class="card">
+                        <div class="card-head"><h2>Live activity</h2><span class="live on"><span class="dot"></span>Live</span></div>
+                        @foreach (var a in D.Activity)
+                        {
+                            <div class="list-item"><span class="icon-box sm"><Icon Name="@Fmt.NotifIcon(a.Icon)" /></span><div class="grow">@a.Text</div><small class="nowrap">@Fmt.Ago(a.CreatedAt)</small></div>
+                        }
+                        @if (D.Activity.Count == 0) { <div class="muted">No activity yet.</div> }
+                    </div>
+                </div>
+                <div class="stack">
+                    <QuickLinks Items="AdminLinks" />
+                    <EventsCard Events="D.Events" />
+                </div>
+            </div>
+        }
+        else if (Me.IsTeacher)
+        {
+            <div class="grid g4">
+                <Stat Label="My students" Value="@D.MyStudents.ToString()" IconName="groups" Href="students" />
+                <Stat Label="Classes today" Value="@D.ClassesToday.Count.ToString()" IconName="calendar_today" Color="#8B5CF6" Href="timetable" />
+                <Stat Label="To grade" Value="@D.ToGrade.ToString()" IconName="rate_review" Color="#F59E0B" Href="assignments" />
+                <Stat Label="Leave requests" Value="@D.PendingLeaves.ToString()" IconName="event_busy" Color="#EF4444" Href="leaves" Hint="waiting for approval" />
+            </div>
+            <div class="split mt">
+                <div class="stack">
+                    <div class="card">
+                        <div class="card-head"><h2>Today's classes</h2><a href="timetable">Full timetable</a></div>
+                        @if (D.ClassesToday.Count == 0) { <Empty Icon="weekend" Title="No classes today" /> }
+                        @foreach (var c in D.ClassesToday)
+                        {
+                            <div class="cls @(IsNow(c) ? "now" : "")" style="--c:@Fmt.SubjectColor(c.Subject)">
+                                <div class="time">@Fmt.Clock(c.Start)<br />@Fmt.Clock(c.End)</div>
+                                <div class="grow"><b>@c.Subject · @c.Section</b><small>@c.Room</small></div>
+                                @if (c.Marked) { <Pill Text="Attendance taken" Kind="green" /> }
+                                else { <a class="btn sm" href="attendance?section=@c.Section">Take attendance</a> }
+                            </div>
+                        }
+                    </div>
+                    <div class="card">
+                        <div class="card-head"><h2>My assignments</h2><a href="assignments">All</a></div>
+                        @foreach (var a in D.Assignments)
+                        {
+                            <a class="list-item" href="assignments/@a.Id">
+                                <span class="icon-box sm" style="--c:@Fmt.SubjectColor(a.Subject)"><Icon Name="assignment" /></span>
+                                <div class="grow"><b>@a.Title</b><small>@a.Section · @Fmt.Due(a.Due)</small></div>
+                                <span class="muted small">@a.Submitted/@a.Students turned in</span>
+                            </a>
+                        }
+                    </div>
+                </div>
+                <div class="stack">
+                    <AnnouncementsCard Items="D.Announcements" />
+                    <EventsCard Events="D.Events" />
+                </div>
+            </div>
+        }
+        else
+        {
+            var cards = Me.IsStudent ? (D.Child == null ? new List<ChildCard>() : new List<ChildCard> { D.Child }) : D.Children;
+            @if (cards.Count == 0) { <Empty Icon="family_restroom" Title="No linked student" Text="Ask the school office to link your account to your child." /> }
+            @foreach (var c in cards)
+            {
+                <div class="card hero mb">
+                    <div class="row">
+                        <Avatar Name="@c.Student.Name" Large="true" />
+                        <div class="grow">
+                            <h2 style="font-size:22px">@c.Student.Name</h2>
+                            <div class="muted">Grade @c.Student.Section · @c.Student.StudentNo</div>
+                        </div>
+                        @{ var (t, k) = TodayText(c); }
+                        <Pill Text="@t" Kind="@k" />
+                    </div>
+                    <div class="hero-stats">
+                        <div><b>@Fmt.Pct(c.Attendance.Rate)</b><small>Attendance</small></div>
+                        <div><b>@(c.Gpa?.ToString("0.00") ?? "–")</b><small>GPA</small></div>
+                        <div><b>@(c.Rank is null ? "–" : $"#{c.Rank}")</b><small>Class rank</small></div>
+                        <div><b>@c.TasksDue.Count</b><small>Homework due</small></div>
+                    </div>
+                </div>
+                @if (Me.IsParent && c.Outstanding > 0)
+                {
+                    <div class="alert warn"><Icon Name="receipt_long" /><span class="grow"><b>@Fmt.Money(c.Outstanding)</b> in unpaid fees for @c.Student.Name.Split(' ')[0].</span><a class="btn sm" href="fees">Pay now</a></div>
+                }
+                <div class="split">
+                    <div class="stack">
+                        <div class="card">
+                            <div class="card-head"><h2>Today's timetable</h2><a href="timetable">Week</a></div>
+                            @if (c.ClassesToday.Count == 0) { <Empty Icon="weekend" Title="No classes today" /> }
+                            @foreach (var x in c.ClassesToday)
+                            {
+                                <div class="cls @(IsNow(x) ? "now" : "")" style="--c:@Fmt.SubjectColor(x.Subject)">
+                                    <div class="time">@Fmt.Clock(x.Start)<br />@Fmt.Clock(x.End)</div>
+                                    <div class="grow"><b>@x.Subject</b><small>@x.TeacherName · @x.Room</small></div>
+                                    @if (IsNow(x)) { <Pill Text="Now" Kind="blue" /> }
+                                </div>
+                            }
+                        </div>
+                        <div class="card">
+                            <div class="card-head"><h2>Homework due</h2><a href="tasks">All homework</a></div>
+                            @if (c.TasksDue.Count == 0) { <div class="muted">All caught up 🎉</div> }
+                            @foreach (var a in c.TasksDue)
+                            {
+                                <a class="list-item" href="tasks/@a.Id">
+                                    <span class="icon-box sm" style="--c:@Fmt.SubjectColor(a.Subject)"><Icon Name="@Fmt.SubjectIcon(a.Subject)" /></span>
+                                    <div class="grow"><b>@a.Title</b><small>@a.Subject</small></div>
+                                    <Pill Text="@Fmt.Due(a.Due)" Kind="@((a.Due - DateTime.Now).TotalDays < 2 ? "amber" : "gray")" />
+                                </a>
+                            }
+                        </div>
+                    </div>
+                    <div class="stack">
+                        <div class="card">
+                            <div class="card-head"><h2>Recent grades</h2><a href="grades">Report card</a></div>
+                            @if (c.RecentGrades.Count == 0) { <div class="muted">No graded work yet.</div> }
+                            @foreach (var g in c.RecentGrades)
+                            {
+                                <div class="list-item"><div class="grow"><b>@g.Title</b><small>@g.Subject</small></div><b class="@(g.Score * 100.0 / g.MaxScore >= 70 ? "green-t" : "amber-t")">@g.Score/@g.MaxScore</b></div>
+                            }
+                        </div>
+                        <AnnouncementsCard Items="D.Announcements" />
+                        <EventsCard Events="D.Events" />
+                    </div>
+                </div>
+            }
+        }
+    </div>
+}
+
+@code {
+    DashboardDto? D;
+
+    protected override async Task LoadAsync() => D = await Api.GetAsync<DashboardDto>("dashboard");
+
+    static string Greeting => DateTime.Now.Hour switch { < 12 => "Good morning", < 17 => "Good afternoon", _ => "Good evening" };
+    static int Pct(double a, double total) => total <= 0 ? 0 : (int)Math.Round(a * 100 / total);
+    static bool IsNow(ClassDto c) { var m = DateTime.Now.Hour * 60 + DateTime.Now.Minute; return c.Day == (int)DateTime.Now.DayOfWeek && m >= c.Start && m < c.End; }
+
+    static (string, string) TodayText(ChildCard c) => c.TodayStatus switch
+    {
+        "P" => ("Present today", "green"),
+        "L" => ("Late today", "amber"),
+        "A" => (c.OnLeaveToday ? "On approved leave" : "Absent today", c.OnLeaveToday ? "purple" : "red"),
+        _ => (c.OnLeaveToday ? "On approved leave" : "Not marked yet", c.OnLeaveToday ? "purple" : "gray"),
+    };
+
+    static readonly List<(string, string, string, string)> AdminLinks =
+    [
+        ("students?add=1", "person_add", "Enrol student", "#3B82FF"),
+        ("teachers?add=1", "badge", "Add teacher", "#F59E0B"),
+        ("announcements?new=1", "campaign", "Announce", "#8B5CF6"),
+        ("fees?issue=1", "request_quote", "Issue fee", "#22C55E"),
+        ("timetable", "calendar_month", "Timetable", "#14B8A6"),
+        ("events?new=1", "event", "Add event", "#EF4444"),
+    ];
+}

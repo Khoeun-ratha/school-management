@@ -1,0 +1,75 @@
+@page "/announcements"
+
+<div class="page" style="max-width:900px">
+    <PageHead Title="Announcements" Sub="News from the school">
+        @if (Me.IsStaff) { <button class="btn" @onclick="Open"><Icon Name="campaign" />New announcement</button> }
+    </PageHead>
+    @if (LoadError != null) { <div class="alert error">@LoadError</div> }
+    @foreach (var a in _items)
+    {
+        <div class="card mb">
+            <div class="row">
+                <span class="icon-box purple"><Icon Name="campaign" /></span>
+                <div class="grow"><h2>@a.Title</h2><div class="muted small">@a.AuthorName · @Fmt.Ago(a.CreatedAt) · to @(a.Audience == "all" ? "everyone" : a.Audience)</div></div>
+                @if (Me.IsAdmin || a.AuthorId == Me.Id) { <button class="icon-btn" title="Delete" @onclick="() => _delete = a"><Icon Name="delete" /></button> }
+            </div>
+            <p style="white-space:pre-line;margin-bottom:0">@a.Body</p>
+        </div>
+    }
+    @if (!Loading && _items.Count == 0) { <Empty Icon="campaign" Title="No announcements" /> }
+</div>
+
+<Modal @bind-Show="_new" Title="New announcement">
+    <ChildContent>
+        <div class="field"><span>Send to</span>
+            <div class="seg">
+                @foreach (var (v, l) in Audiences) { <button class="@(_aud == v ? "on" : "")" @onclick="() => _aud = v">@l</button> }
+            </div>
+        </div>
+        <label class="field"><span>Title</span><input @bind="_title" /></label>
+        <label class="field"><span>Message</span><textarea @bind="_body" style="min-height:140px"></textarea></label>
+        <div class="muted small">@(Me.IsTeacher ? "Only the students or parents of your classes are notified." : "Everyone in the audience is notified instantly.")</div>
+    </ChildContent>
+    <Footer>
+        <button class="btn ghost" @onclick="() => _new = false">Cancel</button>
+        <button class="btn" disabled="@Busy" @onclick="Post"><Icon Name="send" />Post</button>
+    </Footer>
+</Modal>
+
+<Modal Show="_delete != null" ShowChanged="_ => _delete = null" Title="Delete announcement?">
+    <ChildContent><p>"@_delete?.Title" will be removed for everyone.</p></ChildContent>
+    <Footer><button class="btn ghost" @onclick="() => _delete = null">Cancel</button><button class="btn danger" @onclick="Delete">Delete</button></Footer>
+</Modal>
+
+@code {
+    List<AnnouncementDto> _items = [];
+    bool _new;
+    string _title = "", _body = "", _aud = "all";
+    AnnouncementDto? _delete;
+    [SupplyParameterFromQuery(Name = "new")] public string? NewQuery { get; set; }
+
+    IEnumerable<(string, string)> Audiences => Me.IsAdmin
+        ? [("all", "Everyone"), ("teachers", "Teachers"), ("students", "Students"), ("parents", "Parents")]
+        : [("students", "My students"), ("parents", "Their parents")];
+
+    protected override async Task OnLoadedAsync()
+    {
+        await Task.CompletedTask;
+        if (NewQuery == "1" && Me.IsStaff) Open();
+    }
+
+    protected override bool ReloadOn(string topic) => topic == "announcements";
+    protected override async Task LoadAsync() => _items = await Api.GetAsync<List<AnnouncementDto>>("announcements");
+
+    void Open() { _title = _body = ""; _aud = Me.IsAdmin ? "all" : "students"; _new = true; }
+
+    async Task Post()
+    {
+        if (await Run(() => Api.PostAsync("announcements", new { Title = _title, Body = _body, Audience = _aud }), "Announcement posted")) _new = false;
+    }
+
+    async Task Delete()
+    {
+        if (await Run(() => Api.DeleteAsync($"announcements/{_delete!.Id}"), "Announcement deleted")) _delete = null;
+    }
+}

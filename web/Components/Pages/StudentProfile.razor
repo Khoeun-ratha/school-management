@@ -1,0 +1,86 @@
+@page "/students/{Id:int}"
+@attribute [Authorize(Roles = "admin,teacher,parent")]
+
+<div class="page">
+    @if (LoadError != null) { <div class="alert error">@LoadError</div> }
+    @if (S != null)
+    {
+        <PageTitle>@S.Name · EduConnect</PageTitle>
+        <a class="muted small" href="@(Me.IsParent ? "/" : "students")"><Icon Name="arrow_back" /> Back</a>
+        <div class="card mt">
+            <div class="row" style="flex-wrap:wrap">
+                <Avatar Name="@S.Name" Large="true" />
+                <div class="grow">
+                    <h1>@S.Name</h1>
+                    <div class="muted">Grade @S.Section · @S.StudentNo · <Pill Text="@S.Status" Kind="@(S.Status == "Active" ? "green" : "red")" /></div>
+                </div>
+                @foreach (var p in S.Parents.Where(_ => !Me.IsParent))
+                {
+                    <a class="btn ghost" href="messages/@p.Id"><Icon Name="chat" />Message @p.Name.Split(' ')[0]</a>
+                }
+            </div>
+            <div class="grid g4 mt">
+                <div><div class="muted small">Attendance (30d)</div><div class="stat-value">@Fmt.Pct(S.Attendance.Rate)</div></div>
+                <div><div class="muted small">GPA</div><div class="stat-value">@(S.Gpa?.ToString("0.00") ?? "–")</div></div>
+                <div><div class="muted small">Class rank</div><div class="stat-value">@(S.Rank is null ? "–" : $"#{S.Rank}")</div></div>
+                <div><div class="muted small">Absent / Late (30d)</div><div class="stat-value">@S.Attendance.Absent / @S.Attendance.Late</div></div>
+            </div>
+        </div>
+
+        <div class="tabs mt">
+            @foreach (var t in Tabs) { <button class="@(t == _tab ? "on" : "")" @onclick="() => _tab = t">@t</button> }
+        </div>
+
+        @switch (_tab)
+        {
+            case "Profile":
+                <div class="grid g2">
+                    <div class="card">
+                        <h2 class="mb">Student</h2>
+                        <dl class="kv">
+                            <dt>Student ID</dt><dd>@S.StudentNo</dd>
+                            <dt>Section</dt><dd>@S.Section</dd>
+                            <dt>Date of birth</dt><dd>@(DateOnly.TryParse(S.Dob, out var d) ? Fmt.Date(d) : "–")</dd>
+                            <dt>Gender</dt><dd>@(S.Gender switch { "F" => "Female", "M" => "Male", _ => "–" })</dd>
+                            <dt>Enrolled</dt><dd>@S.EnrolledAt</dd>
+                            <dt>Login</dt><dd>@(S.LoginEmail ?? "No login")</dd>
+                        </dl>
+                    </div>
+                    <div class="card">
+                        <h2 class="mb">Parents / Guardians</h2>
+                        @foreach (var p in S.Parents)
+                        {
+                            <div class="list-item"><Avatar Name="@p.Name" Small="true" /><div class="grow"><b>@p.Name</b><small>@p.Email · @p.Phone</small></div></div>
+                        }
+                    </div>
+                </div>
+                break;
+            case "Grades":
+                <GradesTable Grades="S.Grades" />
+                break;
+            case "Attendance":
+                <div class="card">
+                    <h2 class="mb">Last 30 school days</h2>
+                    <div class="att-grid">
+                        @foreach (var r in S.RecentAttendance)
+                        {
+                            <div class="att-day @Fmt.AttKind(r.Status)" title="@Fmt.Date(r.Date): @Fmt.Att(r.Status)"><b>@r.Date.Day</b><small>@r.Date.ToString("MMM")</small></div>
+                        }
+                    </div>
+                </div>
+                break;
+            case "Fees":
+                <FeesTable Fees="S.Fees" />
+                break;
+        }
+    }
+</div>
+
+@code {
+    [Parameter] public int Id { get; set; }
+    StudentDetail? S;
+    string _tab = "Profile";
+    IEnumerable<string> Tabs => Me.IsTeacher ? ["Profile", "Grades", "Attendance"] : ["Profile", "Grades", "Attendance", "Fees"];
+
+    protected override async Task LoadAsync() => S = await Api.GetAsync<StudentDetail>($"students/{Id}");
+}

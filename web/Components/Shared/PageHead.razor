@@ -1,0 +1,13 @@
+<PageTitle>@Title · EduConnect</PageTitle>
+<div class="page-head">
+    <div>
+        <h1>@Title</h1>
+        @if (Sub != null) { <div class="muted">@Sub</div> }
+    </div>
+    <div class="actions">@ChildContent</div>
+</div>
+@code {
+    [Parameter] public string Title { get; set; } = "";
+    [Parameter] public string? Sub { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

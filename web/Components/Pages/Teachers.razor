@@ -1,0 +1,115 @@
+@page "/teachers"
+@attribute [Authorize(Roles = "admin")]
+
+<div class="page">
+    <PageHead Title="Teachers" Sub="@($"{_items.Count} teachers · {_items.Count(t => t.Status == "Active")} active")">
+        <div class="search"><Icon Name="search" /><input placeholder="Search name or subject" @bind="_q" @bind:event="oninput" /></div>
+        <button class="btn" @onclick="OpenAdd"><Icon Name="person_add" />Add teacher</button>
+    </PageHead>
+    @if (LoadError != null) { <div class="alert error">@LoadError</div> }
+    <div class="grid g3">
+        @foreach (var t in Shown)
+        {
+            <div class="card">
+                <div class="row">
+                    <Avatar Name="@t.Name" />
+                    <div class="grow"><b>@t.Name</b><div class="muted small">@t.Subject</div></div>
+                    <Pill Text="@t.Status" Kind="@(t.Status == "Active" ? "green" : "amber")" />
+                </div>
+                <div class="muted small mt"><Icon Name="mail" Style="font-size:16px" /> @t.Email</div>
+                <div class="muted small"><Icon Name="call" Style="font-size:16px" /> @(t.Phone ?? "–")</div>
+                <div class="muted small"><Icon Name="calendar_month" Style="font-size:16px" /> @t.Periods periods/week · @(t.Sections.Count == 0 ? "no classes" : string.Join(", ", t.Sections))</div>
+                <div class="row mt" style="gap:8px;flex-wrap:wrap">
+                    <button class="btn ghost sm" @onclick="() => OpenClasses(t)"><Icon Name="calendar_month" />Classes</button>
+                    <button class="btn ghost sm" @onclick="() => OpenEdit(t)"><Icon Name="edit" />Edit</button>
+                    @if (t.UserId != null) { <a class="btn ghost sm" href="messages/@t.UserId"><Icon Name="chat" />Message</a> }
+                    <button class="btn ghost sm" @onclick="() => ToggleStatus(t)">@(t.Status == "Active" ? "Mark on leave" : "Mark active")</button>
+                </div>
+            </div>
+        }
+    </div>
+</div>
+
+<Modal @bind-Show="_edit" Title="@(_form.Id == 0 ? "Add teacher" : $"Edit {_form.Name}")">
+    <ChildContent>
+        <label class="field"><span>Full name</span><input @bind="_form.Name" /></label>
+        <div class="row2">
+            <label class="field"><span>Email (login)</span><input type="email" @bind="_form.Email" disabled="@(_form.Id != 0)" /></label>
+            <label class="field"><span>Phone</span><input @bind="_form.Phone" /></label>
+        </div>
+        <label class="field"><span>Subject</span><select @bind="_form.Subject">@foreach (var s in _subjects) { <option>@s</option> }</select></label>
+        @if (_form.Id == 0) { <div class="alert info"><Icon Name="info" />A login is created and its temporary password is shown once.</div> }
+    </ChildContent>
+    <Footer>
+        <button class="btn ghost" @onclick="() => _edit = false">Cancel</button>
+        <button class="btn" disabled="@Busy" @onclick="Save">@(_form.Id == 0 ? "Add teacher" : "Save")</button>
+    </Footer>
+</Modal>
+
+<Modal Show="_classes != null" ShowChanged="_ => _classes = null" Title="@($"{_classes?.Name} · weekly classes")" Wide="true">
+    <ChildContent>
+        @if (_classes != null)
+        {
+            @if (_classes.Classes.Count == 0) { <Empty Icon="event_available" Title="No classes assigned" /> }
+            @foreach (var c in _classes.Classes)
+            {
+                <div class="cls" style="--c:@Fmt.SubjectColor(c.Subject)">
+                    <div class="time">@Fmt.Days[c.Day][..3]<br />@Fmt.Clock(c.Start)</div>
+                    <div class="grow"><b>@c.Subject · @c.Section</b><small>@c.Room · @Fmt.Clock(c.Start)–@Fmt.Clock(c.End)</small></div>
+                </div>
+            }
+        }
+    </ChildContent>
+    <Footer><a class="btn" href="timetable?teacher=@_classes?.Id"><Icon Name="edit_calendar" />Edit in timetable</a></Footer>
+</Modal>
+<Credentials Items="_creds" OnClose="() => _creds = []" />
+
+@code {
+    List<TeacherDto> _items = [];
+    List<string> _subjects = [];
+    string _q = "";
+    bool _edit;
+    TeacherDto? _classes;
+    List<Credential> _creds = [];
+    TeacherDto _form = new();
+    [SupplyParameterFromQuery(Name = "add")] public string? Add { get; set; }
+
+    List<TeacherDto> Shown => _items.Where(t => _q == "" || t.Name.Contains(_q, StringComparison.OrdinalIgnoreCase) || t.Subject.Contains(_q, StringComparison.OrdinalIgnoreCase)).ToList();
+
+    protected override async Task OnLoadedAsync()
+    {
+        await Task.CompletedTask;
+        if (Add == "1") OpenAdd();
+    }
+
+    protected override async Task LoadAsync()
+    {
+        _items = await Api.GetAsync<List<TeacherDto>>("teachers");
+        _subjects = (await Api.GetAsync<SectionsDto>("sections")).Subjects;
+    }
+
+    void OpenAdd() { _form = new() { Subject = _subjects.FirstOrDefault() ?? "Mathematics" }; _edit = true; }
+    void OpenEdit(TeacherDto t) { _form = new() { Id = t.Id, Name = t.Name, Email = t.Email, Phone = t.Phone, Subject = t.Subject, Status = t.Status }; _edit = true; }
+    async Task OpenClasses(TeacherDto t) => await Run(async () => _classes = await Api.GetAsync<TeacherDto>($"teachers/{t.Id}"));
+
+    async Task Save()
+    {
+        var body = new { _form.Name, _form.Email, _form.Phone, _form.Subject, Status = _form.Id == 0 ? null : _form.Status };
+        if (_form.Id == 0)
+        {
+            CreatedTeacher? r = null;
+            if (await Run(async () => r = await Api.PostAsync<CreatedTeacher>("teachers", body), $"{_form.Name} added"))
+            {
+                _edit = false;
+                _creds = r!.Credentials;
+            }
+        }
+        else if (await Run(() => Api.PutAsync($"teachers/{_form.Id}", body), "Teacher updated")) _edit = false;
+    }
+
+    async Task ToggleStatus(TeacherDto t)
+    {
+        var status = t.Status == "Active" ? "On leave" : "Active";
+        await Run(() => Api.PutAsync($"teachers/{t.Id}", new { t.Name, t.Email, t.Phone, t.Subject, Status = status }), $"{t.Name} marked {status.ToLower()}");
+    }
+}

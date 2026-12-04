@@ -1,0 +1,12 @@
+<div class="empty">
+    <Icon Name="@Icon" Class="empty-icon" />
+    <div class="empty-title">@Title</div>
+    @if (Text != null) { <div class="muted">@Text</div> }
+    @ChildContent
+</div>
+@code {
+    [Parameter] public string Icon { get; set; } = "inbox";
+    [Parameter] public string Title { get; set; } = "Nothing here yet";
+    [Parameter] public string? Text { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

@@ -1,0 +1,16 @@
+# Secrets and local settings
+.env
+.env.*
+.vercel/
+*.jks
+*.keystore
+key.properties
+local.properties
+
+# Build output and local data
+/build/
+*.db
+*.db-wal
+*.db-shm
+.vs/
+.idea/

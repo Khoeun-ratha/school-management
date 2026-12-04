@@ -1,0 +1,40 @@
+@page "/fees/{Id:int}/receipt"
+@attribute [Authorize(Roles = "admin,parent")]
+
+<div class="page" style="max-width:640px">
+    <div class="row mb no-print"><a class="muted small grow" href="fees"><Icon Name="arrow_back" /> Fees</a><button class="btn ghost" onclick="window.print()"><Icon Name="print" />Print</button></div>
+    @if (LoadError != null) { <div class="alert error">@LoadError</div> }
+    @if (F != null)
+    {
+        <PageTitle>Receipt @F.ReceiptNo · EduConnect</PageTitle>
+        @if (F.Status != "paid")
+        {
+            <Empty Icon="receipt_long" Title="Not paid yet" Text="A receipt is issued once this fee is paid."><a class="btn" href="fees">Go to fees</a></Empty>
+        }
+        else
+        {
+            <div class="card">
+                <div class="center">
+                    <span class="icon-box xl green"><Icon Name="check_circle" /></span>
+                    <h1>Payment received</h1>
+                    <div class="stat-value mt">@Fmt.Money2(F.Amount)</div>
+                </div>
+                <dl class="kv mt">
+                    <dt>Receipt no.</dt><dd><code>@F.ReceiptNo</code></dd>
+                    <dt>Student</dt><dd>@F.StudentName (@F.StudentNo, Grade @F.Section)</dd>
+                    <dt>Fee</dt><dd>@F.Title</dd>
+                    <dt>Due date</dt><dd>@Fmt.Date(F.Due)</dd>
+                    <dt>Paid on</dt><dd>@Fmt.DateTimeShort(F.PaidAt!.Value)</dd>
+                    <dt>Method</dt><dd>@F.Method</dd>
+                </dl>
+                <div class="muted small center mt">EduConnect School · This receipt was generated electronically.</div>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    [Parameter] public int Id { get; set; }
+    FeeDto? F;
+    protected override async Task LoadAsync() => F = await Api.GetAsync<FeeDto>($"fees/{Id}");
+}

@@ -1,0 +1,10 @@
+.venv
+tests
+__pycache__
+.pytest_cache
+*.db
+*.db-*
+requirements-dev.txt
+.env.local
+.env*.local
+.vercel

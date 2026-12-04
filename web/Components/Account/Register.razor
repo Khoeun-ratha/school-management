@@ -1,0 +1,77 @@
+@page "/register"
+@inject ApiClient Api
+
+<PageTitle>Request an account · EduConnect</PageTitle>
+<div class="auth-card">
+    @if (_done)
+    {
+        <div class="center">
+            <span class="icon-box xl green"><Icon Name="mark_email_read" /></span>
+            <h1>Request sent</h1>
+            <p class="muted">The school office will check your details and approve your account. You'll be able to log in once it's approved.</p>
+            <a class="btn block" href="login">Back to log in</a>
+        </div>
+    }
+    else
+    {
+        <h1>Request an account</h1>
+        <p class="muted">For parents and students. Teachers and staff get their login from the school office.</p>
+        @if (_error != null) { <div class="alert error"><Icon Name="error" /> @_error</div> }
+        <EditForm Model="Input!" method="post" OnValidSubmit="SubmitAsync" FormName="register" Enhance="false">
+            <DataAnnotationsValidator />
+            <div class="field">
+                <span>I am a</span>
+                <InputRadioGroup @bind-Value="Input.Role">
+                    <div class="seg">
+                        <label class="@(Input!.Role == "parent" ? "on" : "")"><InputRadio Value="@("parent")" /> Parent / Guardian</label>
+                        <label class="@(Input!.Role == "student" ? "on" : "")"><InputRadio Value="@("student")" /> Student</label>
+                    </div>
+                </InputRadioGroup>
+            </div>
+            <label class="field"><span>Full name</span><InputText @bind-Value="Input.Name" placeholder="e.g. Jane Doe" /><ValidationMessage For="() => Input.Name" /></label>
+            <div class="row2">
+                <label class="field"><span>Email</span><InputText @bind-Value="Input.Email" type="email" placeholder="jane@mail.com" /><ValidationMessage For="() => Input.Email" /></label>
+                <label class="field"><span>Phone (optional)</span><InputText @bind-Value="Input.Phone" placeholder="+1 555 0100" /></label>
+            </div>
+            <label class="field"><span>Student ID (from the school card)</span><InputText @bind-Value="Input.StudentNo" placeholder="STU-2024-0891" /><ValidationMessage For="() => Input.StudentNo" /></label>
+            <div class="row2">
+                <label class="field"><span>Password</span><InputText type="password" @bind-Value="Input.Password" autocomplete="new-password" /><ValidationMessage For="() => Input.Password" /></label>
+                <label class="field"><span>Confirm password</span><InputText type="password" @bind-Value="Input.Confirm" autocomplete="new-password" /><ValidationMessage For="() => Input.Confirm" /></label>
+            </div>
+            <button class="btn block" type="submit">Send request</button>
+        </EditForm>
+        <p class="center muted">Already have an account? <a href="login">Log in</a></p>
+    }
+</div>
+
+@code {
+    [SupplyParameterFromForm] RegisterInput? Input { get; set; }
+    string? _error;
+    bool _done;
+
+    protected override void OnInitialized() => Input ??= new();
+
+    async Task SubmitAsync()
+    {
+        try
+        {
+            await Api.PostAsync("auth/register", new { Input!.Name, Input.Email, Input.Password, Input.Role, Input.Phone, StudentNo = Input.StudentNo.Trim() });
+            _done = true;
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    sealed class RegisterInput
+    {
+        public string Role { get; set; } = "parent";
+        [Required(ErrorMessage = "Enter your full name"), MinLength(2)] public string Name { get; set; } = "";
+        [Required(ErrorMessage = "Enter your email"), EmailAddress(ErrorMessage = "Enter a valid email")] public string Email { get; set; } = "";
+        public string? Phone { get; set; }
+        [Required(ErrorMessage = "Enter the student ID")] public string StudentNo { get; set; } = "";
+        [Required(ErrorMessage = "Choose a password"), MinLength(6, ErrorMessage = "Use at least 6 characters")] public string Password { get; set; } = "";
+        [Compare(nameof(Password), ErrorMessage = "Passwords don't match")] public string Confirm { get; set; } = "";
+    }
+}

@@ -1,0 +1,139 @@
+@page "/leaves"
+
+<div class="page">
+    <PageHead Title="@(Me.IsStudent ? "My leave" : "Leave requests")" Sub="@Sub">
+        @if (Me.IsParent) { <button class="btn" @onclick="OpenNew"><Icon Name="add" />Request leave</button> }
+    </PageHead>
+    @if (LoadError != null) { <div class="alert error">@LoadError</div> }
+    <div class="seg mb">
+        <button class="@(_tab == "pending" ? "on" : "")" @onclick='() => _tab = "pending"'>Pending (@_items.Count(l => l.Status == "pending"))</button>
+        <button class="@(_tab == "history" ? "on" : "")" @onclick='() => _tab = "history"'>History (@_items.Count(l => l.Status != "pending"))</button>
+    </div>
+    <div class="grid g2">
+        @foreach (var l in _items.Where(l => (_tab == "pending") == (l.Status == "pending")))
+        {
+            <div class="card">
+                <div class="row">
+                    <Avatar Name="@l.StudentName" />
+                    <div class="grow"><b>@l.StudentName</b><div class="muted small">Grade @l.Section · @l.Type · by @l.RequestedByName</div></div>
+                    <Pill Text="@Fmt.Cap(l.Status)" Kind="@Fmt.LeaveKind(l.Status)" />
+                </div>
+                <div class="mt"><Icon Name="calendar_month" Style="font-size:17px;color:var(--primary2)" /> <b>@Fmt.Short(l.FromDate)@(l.ToDate != l.FromDate ? $" – {Fmt.Short(l.ToDate)}" : "")</b> <span class="muted">· @l.Days day@(l.Days == 1 ? "" : "s")</span></div>
+                <p class="muted" style="margin:8px 0">@l.Reason</p>
+                @if (l.DecidedBy != null)
+                {
+                    <div class="small @(l.Status == "approved" ? "green-t" : "red-t")">@Fmt.Cap(l.Status) by @l.DecidedBy@(l.Note != null ? $": {l.Note}" : "")</div>
+                }
+                @if (l.Status == "pending")
+                {
+                    <div class="row mt">
+                        @if (Me.IsStaff)
+                        {
+                            <button class="btn danger grow" @onclick="() => OpenDecline(l)"><Icon Name="close" />Decline</button>
+                            <button class="btn success grow" disabled="@Busy" @onclick="() => Approve(l)"><Icon Name="check" />Approve</button>
+                        }
+                        else if (Me.IsParent && l.RequestedBy == Me.Id)
+                        {
+                            <span class="muted small grow">Waiting for the school to respond.</span>
+                            <button class="btn ghost sm" @onclick="() => Cancel(l)">Cancel request</button>
+                        }
+                    </div>
+                }
+            </div>
+        }
+    </div>
+    @if (!Loading && !_items.Any(l => (_tab == "pending") == (l.Status == "pending")))
+    {
+        <Empty Icon="event_available" Title="@(_tab == "pending" ? "No pending requests" : "No past requests")" />
+    }
+</div>
+
+<Modal @bind-Show="_new" Title="Request leave">
+    <ChildContent>
+        @if (_children.Count > 1)
+        {
+            <label class="field"><span>Child</span><select @bind="_childId">@foreach (var c in _children) { <option value="@c.Id">@c.Name</option> }</select></label>
+        }
+        <div class="field"><span>Type</span>
+            <div class="seg">@foreach (var t in new[] { "Sick", "Family", "Medical appointment", "Other" }) { <button class="@(_type == t ? "on" : "")" @onclick="() => _type = t">@t</button> }</div>
+        </div>
+        <div class="row2">
+            <label class="field"><span>From</span><input type="date" min="@Fmt.Today.ToString("yyyy-MM-dd")" @bind="_from" /></label>
+            <label class="field"><span>To</span><input type="date" min="@_from.ToString("yyyy-MM-dd")" @bind="_to" /></label>
+        </div>
+        <label class="field"><span>Reason</span><textarea @bind="_reason" placeholder="Tell the teacher why your child will be away"></textarea></label>
+    </ChildContent>
+    <Footer>
+        <button class="btn ghost" @onclick="() => _new = false">Cancel</button>
+        <button class="btn" disabled="@Busy" @onclick="Submit">Send request</button>
+    </Footer>
+</Modal>
+
+<Modal Show="_decline != null" ShowChanged="_ => _decline = null" Title="Decline leave request">
+    <ChildContent>
+        <p>Let @_decline?.RequestedByName know why the request for @_decline?.StudentName is declined.</p>
+        <textarea @bind="_note" placeholder="Reason (required)"></textarea>
+    </ChildContent>
+    <Footer>
+        <button class="btn ghost" @onclick="() => _decline = null">Cancel</button>
+        <button class="btn danger" disabled="@(Busy || string.IsNullOrWhiteSpace(_note))" @onclick="Decline">Decline</button>
+    </Footer>
+</Modal>
+
+@code {
+    List<LeaveDto> _items = [];
+    List<StudentDto> _children = [];
+    string _tab = "pending", _type = "Sick", _reason = "", _note = "";
+    bool _new;
+    int _childId;
+    DateOnly _from = Fmt.Today.AddDays(1), _to = Fmt.Today.AddDays(1);
+    LeaveDto? _decline;
+    [SupplyParameterFromQuery(Name = "new")] public string? NewQuery { get; set; }
+
+    string Sub => Me.Role switch
+    {
+        "parent" => "Tell the school when your child will be away",
+        "teacher" => "Requests for students in your classes",
+        "student" => "Leave your parents have requested for you",
+        _ => "All leave requests",
+    };
+
+    protected override async Task OnLoadedAsync()
+    {
+        await Task.CompletedTask;
+        if (NewQuery == "1" && Me.IsParent) OpenNew();
+    }
+
+    protected override async Task LoadAsync()
+    {
+        _items = await Api.GetAsync<List<LeaveDto>>("leaves");
+        if (Me.IsParent && _children.Count == 0) _children = (await Api.GetAsync<MeDto>("me")).Children;
+    }
+
+    void OpenNew()
+    {
+        _childId = ChildId(_children) ?? 0;
+        _type = "Sick";
+        _reason = "";
+        _from = _to = Fmt.Today.AddDays(1);
+        _new = true;
+    }
+
+    async Task Submit()
+    {
+        var body = new { StudentId = _childId, FromDate = _from.ToString("yyyy-MM-dd"), ToDate = _to.ToString("yyyy-MM-dd"), Type = _type, Reason = _reason };
+        if (await Run(() => Api.PostAsync("leaves", body), "Request sent · the teacher has been notified")) { _new = false; _tab = "pending"; }
+    }
+
+    async Task Approve(LeaveDto l) => await Run(() => Api.PostAsync($"leaves/{l.Id}/decide", new { Approve = true, Note = "" }), $"Approved · {l.RequestedByName} notified");
+
+    void OpenDecline(LeaveDto l) { _note = ""; _decline = l; }
+
+    async Task Decline()
+    {
+        var l = _decline!;
+        if (await Run(() => Api.PostAsync($"leaves/{l.Id}/decide", new { Approve = false, Note = _note }), $"Declined · {l.RequestedByName} notified")) _decline = null;
+    }
+
+    async Task Cancel(LeaveDto l) => await Run(() => Api.PostAsync($"leaves/{l.Id}/cancel"), "Request cancelled");
+}
