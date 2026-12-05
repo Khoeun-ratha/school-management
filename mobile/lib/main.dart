@@ -10,10 +10,14 @@ import 'theme.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(statusBarColor: Colors.transparent, statusBarIconBrightness: Brightness.light, systemNavigationBarColor: C.bg2));
-  // The server is set in lib/config.dart. Only developer builds (EDU_DEV=true) let the user pick another one.
+  // The school server is set in lib/config.dart; an address typed on the login screen is remembered.
   final start = ServerConfig.normalize(ServerConfig.initial);
   final store = AppStore(server: start.isEmpty ? null : start);
-  if (ServerConfig.devTools) await store.loadSettings();
+  await store.loadSettings();
+  // Offline demo is for developers; the old online server (Vercel) no longer exists.
+  if ((!ServerConfig.devTools && store.server == null) || (store.server?.contains('vercel.app') ?? false)) {
+    store.server = start.isEmpty ? null : start;
+  }
   store.checkServer();
   // The server ended the session (expired, password changed on another device, account deactivated).
   store.onSessionEnded = () => navigatorKey.currentState?.pushAndRemoveUntil(

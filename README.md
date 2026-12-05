@@ -4,124 +4,61 @@
 |---|---|---|
 | `mobile/` | Phone app (Android/iOS) | Flutter 3 / Dart |
 | `web/` | Web portal for admin, teachers, students and parents | C# · ASP.NET Core **.NET 10 (LTS)** Blazor |
-| `api/` | REST API + database shared by the web portal and the phone app | Python 3.12 · FastAPI · SQLite (local) / Postgres (online) |
+| `api/` | REST API + database shared by the web portal and the phone app | Python 3.12 · FastAPI · **MySQL** (this PC, open it in Navicat) |
+
+Everything runs on one school PC. Phones and other computers use it over the school Wi-Fi.
 
 ```
-Browser ──► web/ (C# Blazor, :5080) ──HTTP──► api/ (Python FastAPI, :8000) ──► SQLite (api/educonnect.db)
+Browser ──► web/ (C# Blazor, :5080) ──HTTP──► api/ (Python FastAPI, :8000) ──► MySQL school_management (:3306, Navicat)
                      ▲                                │  ▲
                      └──── live events (GET /changes) ◄┘  │
-Phone   ──► mobile/ (Flutter) ── /sync + actions ────────┘
+Phone   ──► mobile/ (Flutter) ── Wi-Fi ───────────────┘
                      ▲                                │
                      └──── live events (GET /changes) ◄┘   → web and phone update each other within ~1 s
 ```
 
 ## Run
 
-Like the phone app, the website uses the **online server** (Vercel) by default. Requirements: .NET 10 SDK.
+Requirements on the school PC: MySQL/MariaDB (e.g. XAMPP), Python 3.12+, .NET 10 SDK.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\start.ps1          # website on this PC, data from the online server
+powershell -ExecutionPolicy Bypass -File .\start.ps1
 ```
 
-- Web portal: http://localhost:5080 (or deploy it: see **Deploy the website**)
-- Live updates from the online server need its service key once: `cd web && dotnet user-secrets set "Api:ServiceKeys:online" "<EDU_SERVICE_KEY>"`
+- The first start asks for the MySQL user, password and database name and saves them in `api\.env`
+  (this PC only, not in git). Change them later with `.\start.ps1 -Setup`.
+- The tables and demo data are created in that database on the first start. Open it in **Navicat** to see the data.
+- Website: http://localhost:5080 on this PC; other computers and phones use the addresses `start.ps1` prints,
+  e.g. website `http://192.168.1.16:5080`, phone server `http://192.168.1.16:8000`.
+- Allow EduConnect through Windows Firewall once (PowerShell as Administrator):
+  `New-NetFirewallRule -DisplayName 'EduConnect' -Direction Inbound -Protocol TCP -LocalPort 8000,5080 -Action Allow -Profile Private`
+- `.\start.ps1 -Demo` shows the demo accounts on the login page. API docs (Swagger): http://localhost:8000/docs
 
-Developers: test on this PC with a local API and test data (Python 3.12+ also needed; demo accounts are shown):
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\start.ps1 -Server local
-```
-
-Or start each part by hand:
-
-```bash
-# 1. API (first time: python -m venv .venv && .venv/Scripts/pip install -r requirements-dev.txt)
-cd api && .venv/Scripts/python -m uvicorn app.main:create_app --factory --port 8000
-# 2. Web using that API
-cd web && Api__Server=local Auth__ShowDemoAccounts=true dotnet run --urls http://localhost:5080
-```
-
-- API docs (Swagger): http://127.0.0.1:8000/docs
-- The local database `api/educonnect.db` is created with demo data on first start. Delete it to reset.
-
-## Local or online server: where to change it
-
-| Part | Setting | Values |
-|---|---|---|
-| Website | `web/appsettings.json` → `Api:Server` (default `online`; `start.ps1 -Server local` for developers) | `online` / `local`, addresses in `Api:Servers` |
-| Phone app | `mobile/lib/config.dart` → `ServerConfig.online` | always the online server; developer builds (`--dart-define=EDU_DEV=true`) can switch |
-| API | environment variable `DATABASE_URL` | unset = SQLite file `api/educonnect.db`; `postgresql://…` = Postgres |
-
-How to check which one is used:
-- Website: top bar shows **Live · Local server** or **Live · Online · host** (red **Offline** if it can't reach it).
-- Phone: badge on the login screen: **Connected · Online** (green) or **Can't reach …** (red). Tap it to check again.
-- API: open `<server>/health` → `"server": "vercel" | "local"`, `"database": "postgres" | "sqlite"`.
-  On Vercel it must say `postgres`; with `sqlite` the data is temporary and `/health` shows a `warning`.
-- Website when deployed: `<site>/healthz` → API address and whether live updates are connected.
-
-Moving to your own domain later: add the domain to the Vercel project, then change `Api:Servers:online` in
-`web/appsettings.json` and `ServerConfig.online` in `mobile/lib/config.dart` (and rebuild the app). Nothing else.
-
-## Online server on Vercel (free)
-
-The API in `api/` deploys to Vercel as a Python function (`api/index.py`, `api/vercel.json`, region Singapore `sin1`)
-with a free **Neon Postgres** database. Vercel can't keep a SQLite file or run the C# website: the website runs on
-this PC (`start.ps1`) or on a host that runs .NET (see **Deploy the website** below).
-
-Deploy a new API version: `cd api && npx vercel --prod` (or connect the GitHub repo to the Vercel project with
-Root Directory `api`, then every push to `main` deploys).
-
-Environment variables on the Vercel project:
+`api\.env` holds:
 
 | Name | Value |
 |---|---|
-| `DATABASE_URL` | added automatically when you connect the Neon database (Storage tab) |
-| `EDU_SERVICE_KEY` | a long random secret; the website uses the same value (user-secrets `Api:ServiceKeys:online`) |
-| `EDU_TZ` | optional, default `Asia/Phnom_Penh` |
+| `DATABASE_URL` | `mysql://user:password@127.0.0.1:3306/school_management` (unset = SQLite file `api/educonnect.db`) |
+| `EDU_SERVICE_KEY` | random secret the website uses for live updates (created by `start.ps1`) |
+| `EDU_TZ` | school time zone, default `Asia/Phnom_Penh` |
 
-The first request creates the tables and the demo data. Live updates use long-polling (`GET /changes`) because
-serverless functions can't hold permanent connections.
-
-> The demo accounts and passwords below are public. Change them (or remove the demo users) before real use.
-
-## Deploy the website
-
-The website can run on this PC (above) or on any host that runs Docker or .NET 10 (Render, Railway, Fly.io,
-Azure App Service, a VPS). `web/Dockerfile` builds it; it listens on port 8080 (or `PORT` if the host sets one)
-and works behind the host's HTTPS proxy. It needs WebSockets (Blazor Server), which these hosts support.
-
-Settings on the host (environment variables):
-
-| Name | Value |
-|---|---|
-| `Api__Server` | `online` (already set in the Dockerfile) |
-| `Api__ServiceKeys__online` | the same secret as `EDU_SERVICE_KEY` on Vercel (live updates) |
-| `Auth__ShowDemoAccounts` | `false` (default) hides the demo accounts on the login page |
-| `DataProtection__KeysPath` | a folder on a persistent disk, so logins survive redeploys (default `/app/keys`) |
-
-Check it at `<site>/healthz` → `"live": true` means it receives live updates from the API.
+Check the server: `http://localhost:8000/health` → `"database": "mysql"`.
 
 ## Phone app
 
-A normal build always connects to the online server (`ServerConfig.online` in `mobile/lib/config.dart`):
+The app connects to the school PC over the Wi-Fi (`ServerConfig.school` in `mobile/lib/config.dart`,
+now `http://192.168.1.16:8000`). Build and install:
 
 ```bash
 cd mobile && flutter build apk --release && adb install -r build/app/outputs/flutter-apk/app-release.apk
 ```
 
+- The phone must be on the same Wi-Fi as the school PC, and the PC must be running `start.ps1`.
+- If the PC's address changes, tap the server badge on the login screen and type the new one
+  (e.g. `192.168.1.20:8000`), or give the PC a fixed address in the router. The app remembers it.
 - Users stay signed in (the session is kept in the phone's secure storage) until they log out.
-- Same accounts as the web. Anything done on the phone appears on the web instantly, and the other way round.
-
-Developer build, to also pick **This PC (USB)**, type an address, use offline demo data, and see the demo accounts:
-
-```bash
-adb reverse tcp:8000 tcp:8000          # lets the phone reach the API on this PC; repeat after reconnecting
-cd mobile && flutter run --dart-define=EDU_DEV=true
-```
-
-- Plain HTTP is allowed only to `127.0.0.1`/`localhost` (`android/app/src/main/res/xml/network_security_config.xml`).
-  For a real school server use HTTPS.
-- Build an offline-only app with `flutter build apk --dart-define=EDU_SERVER=`.
+- Developer build with "This PC (USB)", offline demo data and the demo accounts:
+  `adb reverse tcp:8000 tcp:8000` then `flutter run --dart-define=EDU_DEV=true`.
 
 ## Login accounts
 
@@ -147,9 +84,9 @@ Passwords are stored hashed (PBKDF2). Accounts created in the portal get a one-t
 - **Sessions:** end after 30 days without use, at logout, on deactivation or reset, and on every other device when the
   password is changed. Only a hash of each session token is stored. The phone keeps its session in secure storage
   and opens signed in; when the server ends a session, the web and phone return to the login screen.
-- Settings (API environment variables): `EDU_SESSION_DAYS` (30), `EDU_LOCK_AFTER` (5), `EDU_LOCK_MINUTES` (15),
+- Settings (in `api\.env`): `EDU_SESSION_DAYS` (30), `EDU_LOCK_AFTER` (5), `EDU_LOCK_MINUTES` (15),
   `EDU_PBKDF2_ITERATIONS` (120000; existing hashes are upgraded at the next login when raised).
-- Website: set `Auth:ShowDemoAccounts` to `false` in `web/appsettings.json` to hide the demo accounts on the login page.
+- Website: the demo accounts are hidden on the login page unless you start with `.\start.ps1 -Demo`.
 
 ## Web portal: processes
 
@@ -164,6 +101,7 @@ Passwords are stored hashed (PBKDF2). Accounts created in the portal get a one-t
 ## Tests
 
 ```bash
-cd api && .venv/Scripts/python -m pytest -q     # API process tests (EDU_TEST_PG=postgresql://... to run them on Postgres)
+cd api && .venv/Scripts/python -m pytest -q     # API process tests on SQLite
+# on MySQL: set EDU_TEST_MYSQL=mysql://user:password@127.0.0.1:3306/educonnect_test (emptied by every test)
 cd mobile && flutter test                        # mobile app tests (server tests run when the API is up)
 ```

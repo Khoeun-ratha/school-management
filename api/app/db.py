@@ -1,8 +1,8 @@
 """Storage: schema, connection helpers, password hashing and demo seed data.
 
-Runs on SQLite (a local file, the default) or on Postgres when DATABASE_URL is set
-(for example Neon on Vercel). The rest of the code writes SQLite-style SQL with `?`
-placeholders; `PgConnection` translates it.
+Runs on MySQL/MariaDB when DATABASE_URL is mysql://user:password@host:3306/database (the school's
+server on this PC, opened with Navicat), otherwise on a SQLite file (used by the tests).
+The rest of the code writes SQLite-style SQL with `?` placeholders; `MysqlConnection` translates it.
 """
 from __future__ import annotations
 
@@ -78,78 +78,82 @@ CREATE TABLE IF NOT EXISTS changes(
   id INTEGER PRIMARY KEY, kind TEXT NOT NULL, topic TEXT, user_id INTEGER, payload TEXT, created_at TEXT NOT NULL);
 """
 
-# Tables whose rows get an auto-numbered id (Postgres needs RETURNING id to report it).
-ID_TABLES = {"users", "teachers", "students", "classes", "assignments", "submissions", "fees", "leaves",
-             "announcements", "events", "messages", "notifications", "activity", "changes"}
+def mysql_schema() -> list[str]:
+    """SCHEMA for MySQL/MariaDB: auto-increment ids, VARCHAR where a column is a key or has a default,
+    backticks around the reserved column names `read` and `end`."""
+    long_text = {"description", "text", "body", "payload", "reason", "note", "feedback"}
+    out = []
+    for stmt in SCHEMA.strip().split(";"):
+        if not stmt.strip():
+            continue
+        t = stmt.replace("id INTEGER PRIMARY KEY", "id INT AUTO_INCREMENT PRIMARY KEY")
+        t = t.replace(" COLLATE NOCASE", "").replace(" REAL", " DOUBLE").replace('"end"', "`end`")
+        t = re.sub(r"\bread INTEGER", "`read` INTEGER", t)
+        t = re.sub(r"\b(\w+) TEXT\b", lambda m: f"{m.group(1)} {'TEXT' if m.group(1) in long_text else 'VARCHAR(255)'}", t)
+        out.append(t.strip() + " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4")
+    return out
 
 
-def pg_schema() -> str:
-    s = SCHEMA.replace("id INTEGER PRIMARY KEY", "id SERIAL PRIMARY KEY")
-    s = s.replace("email TEXT NOT NULL UNIQUE COLLATE NOCASE", "email CITEXT NOT NULL UNIQUE")
-    s = s.replace("login_id TEXT UNIQUE COLLATE NOCASE", "login_id CITEXT UNIQUE")
-    s = s.replace(" REAL", " DOUBLE PRECISION")
-    return "CREATE EXTENSION IF NOT EXISTS citext;\n" + s
-
-
-class _PgCursor:
-    def __init__(self, cur, lastrowid):
-        self._cur, self.lastrowid = cur, lastrowid
-
-    def fetchone(self):
-        return self._cur.fetchone()
-
-    def fetchall(self):
-        return self._cur.fetchall()
-
-
-class PgConnection:
-    """Postgres connection with the small subset of the sqlite3 API this app uses."""
-
-    _insert = re.compile(r"^\s*INSERT\s+(OR\s+IGNORE\s+)?INTO\s+(\w+)", re.I)
+class MysqlConnection:
+    """MySQL/MariaDB connection with the small subset of the sqlite3 API this app uses."""
 
     def __init__(self, url: str):
-        import psycopg
-        from psycopg.rows import dict_row
-        self._con = psycopg.connect(url, autocommit=True, row_factory=dict_row, prepare_threshold=None)
+        import pymysql
+        from urllib.parse import unquote, urlparse
+        u = urlparse(url)
+        self.database = unquote(u.path.lstrip("/"))
+        self._con = pymysql.connect(host=u.hostname or "127.0.0.1", port=u.port or 3306, user=unquote(u.username or "root"),
+                                    password=unquote(u.password or ""), database=self.database or None, charset="utf8mb4",
+                                    autocommit=True, cursorclass=pymysql.cursors.DictCursor, connect_timeout=10)
 
-    @classmethod
-    def translate(cls, sql: str) -> tuple[str, bool]:
-        s = sql.replace("%", "%%").replace("IS NOT ?", "IS DISTINCT FROM ?").replace("IS ?", "IS NOT DISTINCT FROM ?")
-        s = s.replace("?", "%s")
-        m = cls._insert.match(s)
-        returning = False
-        if m:
-            if m.group(1):
-                s = s.replace(m.group(0), m.group(0).replace(m.group(1), ""), 1) + " ON CONFLICT DO NOTHING"
-            if m.group(2).lower() in ID_TABLES and "RETURNING" not in s.upper():
-                s += " RETURNING id"
-                returning = True
-        return s, returning
+    @staticmethod
+    def translate(sql: str) -> str:
+        s = sql.replace("%", "%%")
+        s = re.sub(r"(\w+) IS NOT \?", r"NOT (\1 <=> ?)", s)
+        s = re.sub(r"(\w+) IS \?", r"\1 <=> ?", s)
+        s = s.replace("?", "%s").replace('"end"', "`end`")
+        s = re.sub(r"(?<![\w`.'])read\b", "`read`", s)  # column name; MySQL reserves READ
+        s = re.sub(r"^\s*INSERT OR IGNORE INTO", "INSERT IGNORE INTO", s, flags=re.I)
+        s = re.sub(r"ON CONFLICT\s*\([^)]*\)\s*DO UPDATE SET", "ON DUPLICATE KEY UPDATE", s)
+        s = re.sub(r"excluded\.(\w+)", r"VALUES(\1)", s)
+        return s
 
     def execute(self, sql: str, args=()):
-        q, returning = self.translate(sql)
-        cur = self._con.execute(q, tuple(args))
-        last = None
-        if returning:
-            r = cur.fetchone()
-            last = r["id"] if r else None
-        return _PgCursor(cur, last)
+        cur = self._con.cursor()
+        cur.execute(self.translate(sql), tuple(args) or None)
+        return cur
 
-    def executescript(self, script: str) -> None:
-        self._con.execute(script)
+    def executescript(self, script) -> None:
+        for stmt in (script if isinstance(script, list) else script.split(";")):
+            if stmt.strip():
+                self._con.cursor().execute(stmt)
 
     def close(self) -> None:
         self._con.close()
 
 
-def is_pg(path: str) -> bool:
-    return path.startswith(("postgres://", "postgresql://"))
+def is_mysql(path: str) -> bool:
+    return path.startswith(("mysql://", "mariadb://"))
+
+
+def create_mysql_database(url: str) -> None:
+    """Creates the database named in a mysql:// URL if it doesn't exist yet."""
+    from urllib.parse import urlparse
+    u = urlparse(url)
+    name = u.path.lstrip("/")
+    if not re.fullmatch(r"\w+", name or ""):
+        raise ValueError("Use a database name made of letters, numbers and _ in DATABASE_URL")
+    con = MysqlConnection(u._replace(path="").geturl())
+    try:
+        con.execute(f"CREATE DATABASE IF NOT EXISTS `{name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci")
+    finally:
+        con.close()
 
 
 def connect(path: str):
-    """`path` is a SQLite file path or a postgres:// URL."""
-    if is_pg(path):
-        return PgConnection(path)
+    """`path` is a mysql:// URL or a SQLite file path."""
+    if is_mysql(path):
+        return MysqlConnection(path)
     con = sqlite3.connect(path, check_same_thread=False, isolation_level=None, timeout=10)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys=ON")
@@ -172,7 +176,7 @@ def scalar(con, sql, *args):
     return next(iter(r.values())) if isinstance(r, dict) else r[0]
 
 
-# School time zone (EDU_TZ, e.g. Asia/Phnom_Penh). Servers such as Vercel run in UTC.
+# School time zone (EDU_TZ, e.g. Asia/Phnom_Penh); default: this PC's time zone.
 _TZ = ZoneInfo(os.environ["EDU_TZ"]) if os.environ.get("EDU_TZ") else None
 
 
@@ -277,11 +281,12 @@ _ADDED_COLUMNS = [
 ]
 
 
-def migrate(con, pg: bool) -> None:
+def migrate(con, mysql: bool) -> None:
     """Brings a database created by an older version up to the current schema."""
     for table, col, definition in _ADDED_COLUMNS:
-        if pg:
-            have = scalar(con, "SELECT COUNT(*) FROM information_schema.columns WHERE table_name=? AND column_name=?", table, col)
+        if mysql:
+            have = scalar(con, "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name=? AND column_name=?", table, col)
+            definition = definition.replace("TEXT", "VARCHAR(255)")
         else:
             have = any(r["name"] == col for r in rows(con, f"PRAGMA table_info({table})"))
         if not have:
@@ -293,18 +298,15 @@ def migrate(con, pg: bool) -> None:
 
 # ----------------------------------------------------------------------- init --
 def init_db(path: str, seed: bool = True) -> None:
+    if is_mysql(path):
+        create_mysql_database(path)
     con = connect(path)
     try:
-        if is_pg(path):
-            # Several serverless instances may start at once: let one of them set up the database.
-            con.execute("SELECT pg_advisory_lock(7310)")
-            try:
-                con.executescript(pg_schema())
-                migrate(con, True)
-                if seed and scalar(con, "SELECT COUNT(*) FROM users") == 0:
-                    seed_demo(con)
-            finally:
-                con.execute("SELECT pg_advisory_unlock(7310)")
+        if is_mysql(path):
+            con.executescript(mysql_schema())
+            migrate(con, True)
+            if seed and scalar(con, "SELECT COUNT(*) FROM users") == 0:
+                seed_demo(con)
         else:
             con.execute("PRAGMA journal_mode=WAL")
             con.executescript(SCHEMA)

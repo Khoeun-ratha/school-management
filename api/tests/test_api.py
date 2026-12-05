@@ -4,21 +4,26 @@ import os
 import pytest
 from fastapi.testclient import TestClient
 
+import app.main as m
 from app.main import create_app
 
 
-# Set EDU_TEST_PG=postgresql://... to run every test on an empty Postgres database instead of SQLite.
-PG = os.environ.get("EDU_TEST_PG")
+# Set EDU_TEST_MYSQL=mysql://user:password@127.0.0.1:3306/educonnect_test to run every test on MySQL instead of
+# SQLite. Use a database only for tests: it is emptied before every test.
+MYSQL = os.environ.get("EDU_TEST_MYSQL")
 
 
 @pytest.fixture()
 def client(tmp_path):
-    if PG:
-        import psycopg
-        with psycopg.connect(PG, autocommit=True) as con:
-            con.execute("DROP SCHEMA public CASCADE")
-            con.execute("CREATE SCHEMA public")
-    with TestClient(create_app(PG or str(tmp_path / "test.db"))) as c:
+    if MYSQL:
+        from app.db import MysqlConnection
+        from urllib.parse import urlparse
+        name = urlparse(MYSQL).path.lstrip("/")
+        assert name.endswith("_test"), "EDU_TEST_MYSQL must name a database ending in _test"
+        con = MysqlConnection(urlparse(MYSQL)._replace(path="").geturl())
+        con.execute(f"DROP DATABASE IF EXISTS `{name}`")
+        con.close()
+    with TestClient(create_app(MYSQL or str(tmp_path / "test.db"))) as c:
         yield c
 
 
@@ -212,26 +217,27 @@ def test_live_changes_long_poll(client):
     assert "change" in kinds and any(e["type"] == "notify" and "absent" in e["title"] for e in mine["events"])
     me = client.get("/me", headers=p).json()
     assert all(e["user_id"] == me["id"] for e in mine["events"] if e["type"] == "notify")
-    every = client.get(f"/changes?since={start}&wait=1", headers={"X-Service-Key": "dev-service-key"}).json()
+    every = client.get(f"/changes?since={start}&wait=1", headers={"X-Service-Key": m.SERVICE_KEY}).json()
     assert len(every["events"]) > len(mine["events"])  # admins' absence alerts too
-    assert client.get("/health").json()["database"] == ("postgres" if PG else "sqlite")
+    assert client.get("/health").json()["database"] == ("mysql" if MYSQL else "sqlite")
 
 
-def test_postgres_sql_translation():
-    from app.db import PgConnection
-    q, ret = PgConnection.translate("INSERT INTO fees(title,amount) VALUES(?,?)")
-    assert q == "INSERT INTO fees(title,amount) VALUES(%s,%s) RETURNING id" and ret
-    q, ret = PgConnection.translate("INSERT OR IGNORE INTO guardians(student_id,parent_id) VALUES(?,?)")
-    assert q == "INSERT INTO guardians(student_id,parent_id) VALUES(%s,%s) ON CONFLICT DO NOTHING" and not ret
-    q, ret = PgConnection.translate("SELECT * FROM users WHERE name LIKE '%a%' AND id=?")
-    assert q == "SELECT * FROM users WHERE name LIKE '%%a%%' AND id=%s" and not ret
-    assert PgConnection.translate("SELECT 1 FROM classes WHERE id IS NOT ?")[0] == "SELECT 1 FROM classes WHERE id IS DISTINCT FROM %s"
+def test_mysql_sql_translation():
+    from app.db import MysqlConnection, mysql_schema
+    t = MysqlConnection.translate
+    assert t("INSERT OR IGNORE INTO guardians(student_id,parent_id) VALUES(?,?)") == "INSERT IGNORE INTO guardians(student_id,parent_id) VALUES(%s,%s)"
+    assert t("SELECT * FROM users WHERE name LIKE '%a%' AND id=?") == "SELECT * FROM users WHERE name LIKE '%%a%%' AND id=%s"
+    assert t('SELECT 1 FROM classes WHERE "end">? AND id IS NOT ?') == "SELECT 1 FROM classes WHERE `end`>%s AND NOT (id <=> %s)"
+    assert t("UPDATE messages SET read=1 WHERE to_id=? AND read=0") == "UPDATE messages SET `read`=1 WHERE to_id=%s AND `read`=0"
+    assert t("INSERT INTO grades(a) VALUES(?) ON CONFLICT(student_id,subject) DO UPDATE SET term1=excluded.term1") ==         "INSERT INTO grades(a) VALUES(%s) ON DUPLICATE KEY UPDATE term1=VALUES(term1)"
+    users = mysql_schema()[0]
+    assert "id INT AUTO_INCREMENT PRIMARY KEY" in users and "email VARCHAR(255) NOT NULL UNIQUE" in users
 
 
 def test_session_token_is_stored_hashed_and_logout_ends_it(client, tmp_path):
     h = login(client, *PARENT)
     token = h["Authorization"].split()[1]
-    if not PG:
+    if not MYSQL:
         import sqlite3
         con = sqlite3.connect(tmp_path / "test.db")
         stored = [r[0] for r in con.execute("SELECT token FROM sessions")]

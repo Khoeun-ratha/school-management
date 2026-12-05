@@ -248,7 +248,7 @@ class _LoginScreenState extends State<LoginScreen> {
             const SizedBox(height: 4),
             PrimaryButton('Log In', loading: _loading, onPressed: _login),
             const SizedBox(height: 10),
-            Center(child: ServerBadge(key: const Key('server'), onTap: ServerConfig.devTools ? () => _serverSheet(context) : () => s.checkServer())),
+            Center(child: ServerBadge(key: const Key('server'), onTap: () => _serverSheet(context))),
             if (s.server == null) ...[
             const SizedBox(height: 18),
             Center(
@@ -771,7 +771,7 @@ class ServerBadge extends StatelessWidget {
             const SizedBox(width: 6),
             Flexible(child: Text(text, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color))),
             const SizedBox(width: 4),
-            const Icon(ServerConfig.devTools ? Icons.expand_more_rounded : Icons.refresh_rounded, size: 16, color: C.dim),
+            const Icon(Icons.expand_more_rounded, size: 16, color: C.dim),
           ]),
           if (s.server != null)
             Text(s.serverStatus == 'down' && s.serverNote != null ? s.serverNote! : s.server!, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: C.dim)),
@@ -789,7 +789,7 @@ class ServerSheet extends StatefulWidget {
 }
 
 class _ServerSheetState extends State<ServerSheet> {
-  late final _url = TextEditingController(text: AppStore.read(context).server ?? ServerConfig.online);
+  late final _url = TextEditingController(text: AppStore.read(context).server ?? ServerConfig.school);
   ({bool ok, String text})? _result;
   bool _testing = false;
 
@@ -821,7 +821,7 @@ class _ServerSheetState extends State<ServerSheet> {
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Text('School server', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
         const SizedBox(height: 4),
-        const Text('Phone and website share data when they use the same server.', style: TextStyle(fontSize: 12, color: C.muted)),
+        const Text('The EduConnect server on the school PC. The phone must be on the same Wi-Fi.', style: TextStyle(fontSize: 12, color: C.muted)),
         const SizedBox(height: 12),
         Wrap(spacing: 8, runSpacing: 8, children: [
           for (final e in ServerConfig.presets.entries)
@@ -851,6 +851,7 @@ class _ServerSheetState extends State<ServerSheet> {
           Expanded(child: PrimaryButton('Use this server', icon: Icons.cloud_done_rounded, onPressed: () => _use(_url.text))),
         ]),
         const SizedBox(height: 10),
+        if (ServerConfig.devTools)
         PrimaryButton(current == null ? 'Using offline demo data' : 'Use offline demo data', icon: Icons.cloud_off_rounded, outlined: true, color: C.amber, onPressed: current == null ? null : () => _use(null)),
       ]),
     );

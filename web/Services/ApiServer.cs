@@ -2,9 +2,8 @@ namespace EduConnect.Web.Services;
 
 /// <summary>
 /// Which EduConnect API this website uses. Set in appsettings.json:
-/// <code>"Api": { "Server": "local" | "online", "Servers": { "local": "...", "online": "..." } }</code>
-/// The service key for each server is read from <c>Api:ServiceKeys:{name}</c>; keep the online one in
-/// user-secrets (<c>dotnet user-secrets set "Api:ServiceKeys:online" "..."</c>), not in this file.
+/// <code>"Api": { "Server": "local", "Servers": { "local": "http://127.0.0.1:8000/" } }</code>
+/// The service key is read from <c>Api:ServiceKeys:{name}</c>; start.ps1 passes the one from api\.env.
 /// </summary>
 public record ApiServer(string Name, Uri Url, string? ServiceKey)
 {

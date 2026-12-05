@@ -37,7 +37,7 @@ public class LiveBus
 
 /// <summary>
 /// Long-polls the API's /changes endpoint and forwards events to <see cref="LiveBus"/>.
-/// Each request waits up to 25 s for new changes, so it also works when the API runs on Vercel.
+/// Each request waits up to 25 s for new changes.
 /// </summary>
 public class LiveListener(IHttpClientFactory factory, LiveBus bus, ApiServer server, ILogger<LiveListener> log) : BackgroundService
 {

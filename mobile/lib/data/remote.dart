@@ -88,7 +88,7 @@ class Remote {
     return {...r, 'ms': sw.elapsedMilliseconds};
   }
 
-  /// Live updates by long-polling GET /changes (works on serverless hosts such as Vercel).
+  /// Live updates by long-polling GET /changes (works through any network).
   /// Each request waits up to 25 s for new changes; reconnects automatically after errors.
   void startLive(void Function(Map<String, dynamic> event) onEvent) {
     stopLive();

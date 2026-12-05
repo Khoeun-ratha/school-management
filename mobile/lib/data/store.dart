@@ -974,7 +974,7 @@ class AppStore extends ChangeNotifier {
 
   /// Connection status of [server]: 'offline' (demo data), 'checking', 'ok' or 'down'.
   String serverStatus = 'offline';
-  String? serverNote; // e.g. "Vercel · Postgres · 120 ms" or the error
+  String? serverNote; // e.g. "MySQL · 12 ms" or the error
 
   /// Loads the remembered server (if the user picked one before).
   Future<void> loadSettings() async {
@@ -1021,7 +1021,7 @@ class AppStore extends ChangeNotifier {
     try {
       final h = await Remote(target).health();
       if (h['ok'] != true || h['name'] != 'EduConnect API') throw ApiError(0, 'This address is not an EduConnect server');
-      note = '${h['server'] == 'vercel' ? 'Vercel' : 'Local'} · ${h['database'] == 'postgres' ? 'Postgres' : 'SQLite'} · ${h['ms']} ms';
+      note = '${h['database'] == 'mysql' ? 'MySQL' : 'SQLite'} · ${h['ms']} ms';
     } on ApiError catch (e) {
       err = e.status == 404 ? 'This address is not an EduConnect server' : e.message;
     } catch (e) {
@@ -1041,7 +1041,7 @@ class AppStore extends ChangeNotifier {
     try {
       final h = await Remote(target).health();
       if (h['name'] != 'EduConnect API') return (ok: false, text: 'This address is not an EduConnect server');
-      return (ok: true, text: 'Connected · ${h['server'] == 'vercel' ? 'Vercel' : 'Local'} · ${h['database'] == 'postgres' ? 'Postgres' : 'SQLite'} · ${h['ms']} ms');
+      return (ok: true, text: 'Connected · ${h['database'] == 'mysql' ? 'MySQL' : 'SQLite'} · ${h['ms']} ms');
     } on ApiError catch (e) {
       return (ok: false, text: e.status == 404 ? 'This address is not an EduConnect server' : e.message);
     } catch (_) {

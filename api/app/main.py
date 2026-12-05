@@ -16,13 +16,28 @@ from typing import Literal
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
+def _load_env_file() -> None:
+    """Reads api/.env (KEY=VALUE lines, not in git): the database login and the service key live there.
+    Real environment variables win."""
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")
+    if not os.path.exists(path):
+        return
+    for line in open(path, encoding="utf-8-sig"):
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+_load_env_file()
+
 from .db import (DEFAULT_DB, DUMMY_HASH, PASSWORD_MAX, SECTIONS, SUBJECTS, check_password, connect, hash_password,
-                 init_db, later, needs_rehash, now, one, password_problem, rows, scalar, temp_password, today,
+                 init_db, is_mysql, later, needs_rehash, now, one, password_problem, rows, scalar, temp_password, today,
                  token_hash)
 
-# Key the C# web server uses to read every live event. Online (Vercel) it must be set as a secret
-# environment variable; the public development default only works locally.
-SERVICE_KEY = os.environ.get("EDU_SERVICE_KEY") or (None if os.environ.get("VERCEL") else "dev-service-key")
+# Key the C# web server uses to read every live event (EDU_SERVICE_KEY in api/.env). The public
+# development default is only for tests and quick local runs.
+SERVICE_KEY = os.environ.get("EDU_SERVICE_KEY") or "dev-service-key"
 
 # Sign-in rules.
 SESSION_DAYS = float(os.environ.get("EDU_SESSION_DAYS", "30"))  # a session ends after this many days without use
@@ -39,8 +54,7 @@ LIVE_WAIT_MAX = float(os.environ.get("EDU_LIVE_WAIT", "25"))  # longest wait per
 class Live:
     """Change log in the database, read by GET /changes (web server and phone apps).
 
-    Stored in the database rather than in memory so it works when the API runs as several
-    serverless instances (Vercel)."""
+    Stored in the database rather than in memory, so several API processes share it."""
 
     def __init__(self):
         self.path: str | None = None
@@ -494,12 +508,8 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
     @app.get("/health")
     def health():
         """Lets apps check which server they are connected to."""
-        return {"ok": True, "name": "EduConnect API", "version": app.version,
-                "server": "vercel" if os.environ.get("VERCEL") else "local",
-                "database": "postgres" if path.startswith(("postgres://", "postgresql://")) else "sqlite",
-                "time": now(),
-                **({"warning": "Data is temporary: connect a Postgres database (DATABASE_URL)"}
-                   if os.environ.get("VERCEL") and not path.startswith(("postgres://", "postgresql://")) else {})}
+        return {"ok": True, "name": "EduConnect API", "version": app.version, "server": "local",
+                "database": "mysql" if is_mysql(path) else "sqlite", "time": now()}
 
     @app.post("/auth/login")
     def login(body: LoginIn, db=Depends(get_db)):
@@ -624,7 +634,7 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
     @app.get("/changes")
     async def changes(request: Request, since: int | None = None, wait: float = 25,
                       authorization: str | None = Header(None), x_service_key: str | None = Header(None)):
-        """Live updates by long-polling (works on serverless hosts such as Vercel).
+        """Live updates by long-polling (no permanent connection needed).
 
         Without `since` it returns the latest change id at once. With `since` it waits up to `wait`
         seconds for newer changes and returns them as soon as there are any. A user token sees change
