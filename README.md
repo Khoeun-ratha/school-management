@@ -98,7 +98,8 @@ $env:Auth__ShowDemoAccounts = 'false'     # 'true' shows the demo accounts on th
 dotnet run --urls http://0.0.0.0:5080
 ```
 
-- Open http://localhost:5080 (other computers on the Wi-Fi: `http://<this PC's address>:5080`).
+- When it shows `Now listening on: http://0.0.0.0:5080`, open **http://localhost:5080** in the browser
+  (`0.0.0.0` only means "all network cards", it is not an address). Other computers on the Wi-Fi: `http://<this PC's address>:5080`.
 - Check: http://localhost:5080/healthz → `"live": true` means it gets live updates from the API.
 - While coding: `dotnet watch run --urls http://0.0.0.0:5080` reloads on every change.
 
