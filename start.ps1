@@ -1,9 +1,9 @@
 # Starts EduConnect on this PC: the API (data in MySQL, viewable in Navicat) and the website.
 #   powershell -ExecutionPolicy Bypass -File .\start.ps1          # normal start
-#   powershell -ExecutionPolicy Bypass -File .\start.ps1 -Demo    # also show the demo accounts on the login page
+#   powershell -ExecutionPolicy Bypass -File .\start.ps1 -NoDemo  # hide the demo accounts on the login page
 #   powershell -ExecutionPolicy Bypass -File .\start.ps1 -Setup   # change the MySQL login / database
 # Phones and other computers on the same Wi-Fi use this PC's address (shown below).
-param([switch]$Demo, [switch]$Setup)
+param([switch]$NoDemo, [switch]$Setup)
 
 $root = $PSScriptRoot
 $api = Join-Path $root 'api'
@@ -48,7 +48,7 @@ if (-not (Test-Path (Join-Path $api '.venv'))) {
 # Listen on every network card so phones on the Wi-Fi can reach the API (port 8000) and the website (port 5080).
 Start-Process powershell -ArgumentList '-NoExit', '-Command', "Set-Location '$api'; .\.venv\Scripts\python -m uvicorn app.main:create_app --factory --host 0.0.0.0 --port 8000"
 
-$showDemo = if ($Demo) { 'true' } else { 'false' }
+$showDemo = if ($NoDemo) { 'false' } else { 'true' }
 $key = $cfg['EDU_SERVICE_KEY']
 Start-Process powershell -ArgumentList '-NoExit', '-Command', "Set-Location '$web'; `$env:Api__ServiceKeys__local='$key'; `$env:Auth__ShowDemoAccounts='$showDemo'; dotnet run --urls http://0.0.0.0:5080"
 

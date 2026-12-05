@@ -266,6 +266,9 @@ a.list-item:hover b { color: var(--primary2); }
 .demo-head .muted { margin-left: auto; font-weight: 400; }
 .demo-row { display: flex; gap: 10px; align-items: center; padding: 8px 6px; border-radius: 10px; color: var(--text); }
 .demo-row:hover { background: var(--surface2); }
+.demo-form { margin: 0; }
+button.demo-row { width: 100%; background: none; border: 0; font: inherit; text-align: left; cursor: pointer; }
+button.demo-row > .ms:last-child { color: var(--primary2, var(--muted)); font-size: 18px; }
 .demo-row small { display: block; color: var(--muted); font-size: 12px; }
 @media (max-width: 900px) { .auth { grid-template-columns: 1fr; } .auth-hero { display: none; } }
 

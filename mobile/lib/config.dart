@@ -8,6 +8,10 @@ class ServerConfig {
   /// Developer tools on the login screen (USB preset, offline demo, demo accounts). Off in normal builds.
   static const devTools = bool.fromEnvironment('EDU_DEV');
 
+  /// Demo accounts card on the login screen (one tap signs in). Build with
+  /// --dart-define=EDU_HIDE_DEMO=true once the school removes the demo accounts.
+  static const showDemo = !bool.fromEnvironment('EDU_HIDE_DEMO');
+
   /// The school PC on the Wi-Fi (start.ps1 shows its address). Port 8000 is the EduConnect API.
   static const school = 'http://192.168.1.16:8000';
 

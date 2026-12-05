@@ -178,11 +178,16 @@ class _LoginScreenState extends State<LoginScreen> {
 
   void _serverSheet(BuildContext context) => showAppSheet(context, (_) => const ServerSheet());
 
-  void _fill(Account a) => setState(() {
-        _id.text = a.email;
-        _pw.text = a.password;
-        _idErr = _pwErr = null;
-      });
+  /// One tap on a demo account signs in as that role.
+  void _demoLogin(Account a) {
+    if (_loading) return;
+    setState(() {
+      _id.text = a.email;
+      _pw.text = a.password;
+      _idErr = _pwErr = null;
+    });
+    _login();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -263,8 +268,8 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
             ),
             ],
-            // Demo accounts: offline demo data and developer builds only.
-            if (s.server == null || ServerConfig.devTools) ...[
+            // Demo accounts: one tap signs in (hide with --dart-define=EDU_HIDE_DEMO=true).
+            if (ServerConfig.showDemo) ...[
             const SizedBox(height: 22),
             AppCard(
               padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
@@ -274,13 +279,13 @@ class _LoginScreenState extends State<LoginScreen> {
                   SizedBox(width: 6),
                   Text('Demo accounts', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
                   Spacer(),
-                  Text('tap to fill', style: TextStyle(fontSize: 11, color: C.dim)),
+                  Text('tap to sign in', style: TextStyle(fontSize: 11, color: C.dim)),
                 ]),
                 const SizedBox(height: 6),
                 for (final a in demo)
                   InkWell(
                     borderRadius: BorderRadius.circular(10),
-                    onTap: () => _fill(a),
+                    onTap: () => _demoLogin(a),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(vertical: 7),
                       child: Row(children: [
@@ -298,6 +303,8 @@ class _LoginScreenState extends State<LoginScreen> {
                           decoration: BoxDecoration(color: C.surface2, borderRadius: BorderRadius.circular(8)),
                           child: Text(a.password, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
                         ),
+                        const SizedBox(width: 4),
+                        const Icon(Icons.login_rounded, size: 18, color: C.primary2),
                       ]),
                     ),
                   ),

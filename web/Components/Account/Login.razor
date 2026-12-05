@@ -31,14 +31,22 @@
     @if (ShowDemo)
     {
         <div class="demo">
-            <div class="demo-head"><Icon Name="key" /> Demo accounts <span class="muted small">click to fill</span></div>
+            <div class="demo-head"><Icon Name="key" /> Demo accounts <span class="muted small">click to sign in</span></div>
             @foreach (var (role, icon, login, pw) in Demo)
             {
-                <a class="demo-row" href="login?demo=@role&returnUrl=@Uri.EscapeDataString(ReturnUrl ?? "")">
-                    <span class="icon-box sm"><Icon Name="@icon" /></span>
-                    <span class="grow"><b>@Fmt.Cap(role)</b><small>@login</small></span>
-                    <code>@pw</code>
-                </a>
+                @* Posts the same form as "Log in", already filled in, so one click signs in. *@
+                <form method="post" class="demo-form">
+                    <AntiforgeryToken />
+                    <input type="hidden" name="_handler" value="login" />
+                    <input type="hidden" name="Input.Login" value="@login" />
+                    <input type="hidden" name="Input.Password" value="@pw" />
+                    <button type="submit" class="demo-row" title="Sign in as @role">
+                        <span class="icon-box sm"><Icon Name="@icon" /></span>
+                        <span class="grow"><b>@Fmt.Cap(role)</b><small>@login</small></span>
+                        <code>@pw</code>
+                        <Icon Name="login" />
+                    </button>
+                </form>
             }
         </div>
     }
@@ -53,7 +61,7 @@
     [SupplyParameterFromQuery(Name = "expired")] string? Expired { get; set; }
     string? _error;
 
-    // Set Auth:ShowDemoAccounts to false in appsettings.json once the demo accounts are removed.
+    // Demo accounts card (one click signs in). Hide it with Auth:ShowDemoAccounts=false (start.ps1 -NoDemo).
     bool ShowDemo => Config.GetValue("Auth:ShowDemoAccounts", true);
 
     static readonly (string, string, string, string)[] Demo =

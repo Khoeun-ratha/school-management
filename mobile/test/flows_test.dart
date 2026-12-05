@@ -137,13 +137,12 @@ void main() {
     expect(s.changePassword('parent123', 'newpass123'), isNull);
     expect(s.signIn('parent@educonnect.edu', 'newpass123'), isNull);
 
-    // Tapping a demo account on the login screen fills it in.
+    // One tap on a demo account signs in as that role.
     s.dispose();
     final app = AppStore();
     await t.pumpWidget(EduConnectApp(store: app));
     await wait(t, 3200);
     await tapText(t, 'admin@educonnect.edu');
-    await tapText(t, 'Log In');
     await wait(t, 1500);
     expect(app.role, Role.admin);
     expect(find.text('Principal Smith'), findsWidgets);

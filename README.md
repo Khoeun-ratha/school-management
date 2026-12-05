@@ -32,7 +32,8 @@ powershell -ExecutionPolicy Bypass -File .\start.ps1
   e.g. website `http://192.168.1.16:5080`, phone server `http://192.168.1.16:8000`.
 - Allow EduConnect through Windows Firewall once (PowerShell as Administrator):
   `New-NetFirewallRule -DisplayName 'EduConnect' -Direction Inbound -Protocol TCP -LocalPort 8000,5080 -Action Allow -Profile Private`
-- `.\start.ps1 -Demo` shows the demo accounts on the login page. API docs (Swagger): http://localhost:8000/docs
+- The login page (website and phone) shows the demo accounts: one click/tap signs in as Admin, Teacher, Student or
+  Parent. `.\start.ps1 -NoDemo` hides them. API docs (Swagger): http://localhost:8000/docs
 
 `api\.env` holds:
 
@@ -94,7 +95,7 @@ cd D:\owner\school-management\api
 ```powershell
 cd D:\owner\school-management\web
 $env:Api__ServiceKeys__local = ((Get-Content ..\api\.env | Where-Object { $_ -like 'EDU_SERVICE_KEY=*' }) -split '=', 2)[1]
-$env:Auth__ShowDemoAccounts = 'false'     # 'true' shows the demo accounts on the login page
+$env:Auth__ShowDemoAccounts = 'true'      # demo accounts on the login page ('false' hides them)
 dotnet run --urls http://0.0.0.0:5080
 ```
 
@@ -149,7 +150,9 @@ API tests on MySQL: `$env:EDU_TEST_MYSQL = 'mysql://root:YOUR_PASSWORD@127.0.0.1
 
 Press `Ctrl+C` in each terminal (or close the windows `start.ps1` opened).
 
-## Login accounts
+## Login accounts (demo)
+
+On the login page just click/tap a role in **Demo accounts**. Or type them:
 
 | Role | Email (or ID) | Password |
 |---|---|---|
@@ -175,7 +178,9 @@ Passwords are stored hashed (PBKDF2). Accounts created in the portal get a one-t
   and opens signed in; when the server ends a session, the web and phone return to the login screen.
 - Settings (in `api\.env`): `EDU_SESSION_DAYS` (30), `EDU_LOCK_AFTER` (5), `EDU_LOCK_MINUTES` (15),
   `EDU_PBKDF2_ITERATIONS` (120000; existing hashes are upgraded at the next login when raised).
-- Website: the demo accounts are hidden on the login page unless you start with `.\start.ps1 -Demo`.
+- Demo accounts: shown on the login page of the website and the phone; one click/tap signs in as that role.
+  Hide them for real use: website `.\start.ps1 -NoDemo` (or `Auth:ShowDemoAccounts` = `false`),
+  phone `flutter build apk --release --dart-define=EDU_HIDE_DEMO=true`. Change their passwords too.
 
 ## Web portal: processes
 
