@@ -46,14 +46,17 @@ Check the server: `http://localhost:8000/health` → `"database": "mysql"`.
 
 ## Commands: run backend, frontend and mobile yourself
 
-`start.ps1` does all of this for you. To run each part in its own terminal, use these commands
-(PowerShell, from the project folder `D:\owner\school-management`). Start MySQL first (XAMPP / MySQL service).
+`start.ps1` does all of this for you. To run each part in its own terminal, use these PowerShell commands.
+Every block starts by going to its folder with the full path, so it works from wherever the terminal is.
+If the project is somewhere else, change `D:\owner\school-management` in the `cd` lines. Start MySQL first.
 
 ### 0. First time only
 
+Skip the parts that are already set up (e.g. `api\.venv` already exists).
+
 ```powershell
 # Backend (Python API)
-cd api
+cd D:\owner\school-management\api
 python -m venv .venv
 .\.venv\Scripts\pip install -r requirements-dev.txt
 # MySQL login + service key in api\.env (or run .\start.ps1 once and answer the questions)
@@ -62,17 +65,14 @@ DATABASE_URL=mysql://root:YOUR_PASSWORD@127.0.0.1:3306/school_management
 EDU_SERVICE_KEY=$(-join ((48..57) + (97..122) | Get-Random -Count 40 | ForEach-Object { [char]$_ }))
 EDU_TZ=Asia/Phnom_Penh
 "@ | Set-Content .env -Encoding utf8
-cd ..
 
 # Frontend (C# website)
-cd web
+cd D:\owner\school-management\web
 dotnet restore
-cd ..
 
 # Mobile (Flutter app)
-cd mobile
+cd D:\owner\school-management\mobile
 flutter pub get
-cd ..
 ```
 
 Special characters in the MySQL password (`@ : / # %`) must be URL-encoded in `DATABASE_URL`, e.g. `@` → `%40`.
@@ -80,7 +80,7 @@ Special characters in the MySQL password (`@ : / # %`) must be URL-encoded in `D
 ### 1. Backend: API (terminal 1)
 
 ```powershell
-cd api
+cd D:\owner\school-management\api
 .\.venv\Scripts\python -m uvicorn app.main:create_app --factory --host 0.0.0.0 --port 8000
 ```
 
@@ -92,7 +92,7 @@ cd api
 ### 2. Frontend: website (terminal 2)
 
 ```powershell
-cd web
+cd D:\owner\school-management\web
 $env:Api__ServiceKeys__local = ((Get-Content ..\api\.env | Where-Object { $_ -like 'EDU_SERVICE_KEY=*' }) -split '=', 2)[1]
 $env:Auth__ShowDemoAccounts = 'false'     # 'true' shows the demo accounts on the login page
 dotnet run --urls http://0.0.0.0:5080
@@ -108,7 +108,7 @@ The app connects to the school PC over Wi-Fi: `ServerConfig.school` in `mobile/l
 (now `http://192.168.1.16:8000`; find this PC's address with `ipconfig`, "IPv4 Address" of the Wi-Fi adapter).
 
 ```powershell
-cd mobile
+cd D:\owner\school-management\mobile
 flutter devices                                   # the phone (USB debugging on) or an emulator must be listed
 
 # Run on the phone while developing (hot reload with r, restart with R)
@@ -136,9 +136,9 @@ adb install -r build\app\outputs\flutter-apk\app-release.apk
 ### 4. Tests
 
 ```powershell
-cd api;    .\.venv\Scripts\python -m pytest -q; cd ..    # API tests (SQLite, no MySQL needed)
-cd mobile; flutter test; cd ..                           # app tests (server tests run when the API is up)
-cd web;    dotnet build; cd ..                           # website compiles
+cd D:\owner\school-management\api;    .\.venv\Scripts\python -m pytest -q   # API tests (SQLite, no MySQL needed)
+cd D:\owner\school-management\mobile; flutter test                         # app tests (server tests run when the API is up)
+cd D:\owner\school-management\web;    dotnet build                         # website compiles
 ```
 
 API tests on MySQL: `$env:EDU_TEST_MYSQL = 'mysql://root:YOUR_PASSWORD@127.0.0.1:3306/educonnect_test'` first
