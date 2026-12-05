@@ -1,8 +1,8 @@
-# Starts EduConnect.
-#   powershell -ExecutionPolicy Bypass -File .\start.ps1                  # local API (this PC) + website
-#   powershell -ExecutionPolicy Bypass -File .\start.ps1 -Server online   # website using the online API (Vercel)
+# Starts the EduConnect website.
+#   powershell -ExecutionPolicy Bypass -File .\start.ps1                  # website using the online server (Vercel), like the phone app
+#   powershell -ExecutionPolicy Bypass -File .\start.ps1 -Server local    # developers: also start the API on this PC (test data, demo accounts shown)
 # Server addresses are in web\appsettings.json (Api:Servers) and mobile\lib\config.dart.
-param([ValidateSet('local', 'online')][string]$Server = 'local')
+param([ValidateSet('local', 'online')][string]$Server = 'online')
 
 $root = $PSScriptRoot
 $api = Join-Path $root 'api'
@@ -28,7 +28,8 @@ else {
     Write-Host 'API:  online server from web\appsettings.json (Api:Servers:online)'
 }
 
-Start-Process powershell -ArgumentList '-NoExit', '-Command', "Set-Location '$web'; `$env:Api__Server='$Server'; dotnet run --urls http://localhost:5080"
+$demo = if ($Server -eq 'local') { 'true' } else { 'false' }
+Start-Process powershell -ArgumentList '-NoExit', '-Command', "Set-Location '$web'; `$env:Api__Server='$Server'; `$env:Auth__ShowDemoAccounts='$demo'; dotnet run --urls http://localhost:5080"
 Write-Host 'Web:  http://localhost:5080  (opening in a few seconds)'
 Start-Sleep -Seconds 8
 Start-Process 'http://localhost:5080'

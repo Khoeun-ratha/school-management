@@ -17,10 +17,19 @@ Phone   ──► mobile/ (Flutter) ── /sync + actions ───────
 
 ## Run
 
-Requirements: Python 3.12+, .NET 10 SDK.
+Like the phone app, the website uses the **online server** (Vercel) by default. Requirements: .NET 10 SDK.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\start.ps1
+powershell -ExecutionPolicy Bypass -File .\start.ps1          # website on this PC, data from the online server
+```
+
+- Web portal: http://localhost:5080 (or deploy it: see **Deploy the website**)
+- Live updates from the online server need its service key once: `cd web && dotnet user-secrets set "Api:ServiceKeys:online" "<EDU_SERVICE_KEY>"`
+
+Developers: test on this PC with a local API and test data (Python 3.12+ also needed; demo accounts are shown):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\start.ps1 -Server local
 ```
 
 Or start each part by hand:
@@ -28,19 +37,18 @@ Or start each part by hand:
 ```bash
 # 1. API (first time: python -m venv .venv && .venv/Scripts/pip install -r requirements-dev.txt)
 cd api && .venv/Scripts/python -m uvicorn app.main:create_app --factory --port 8000
-# 2. Web
-cd web && dotnet run --urls http://localhost:5080
+# 2. Web using that API
+cd web && Api__Server=local Auth__ShowDemoAccounts=true dotnet run --urls http://localhost:5080
 ```
 
-- Web portal: http://localhost:5080
 - API docs (Swagger): http://127.0.0.1:8000/docs
-- The database `api/educonnect.db` is created with demo data on first start. Delete it to reset.
+- The local database `api/educonnect.db` is created with demo data on first start. Delete it to reset.
 
 ## Local or online server: where to change it
 
 | Part | Setting | Values |
 |---|---|---|
-| Website | `web/appsettings.json` → `Api:Server` (or `start.ps1 -Server online`) | `local` / `online`, addresses in `Api:Servers` |
+| Website | `web/appsettings.json` → `Api:Server` (default `online`; `start.ps1 -Server local` for developers) | `online` / `local`, addresses in `Api:Servers` |
 | Phone app | `mobile/lib/config.dart` → `ServerConfig.online` | always the online server; developer builds (`--dart-define=EDU_DEV=true`) can switch |
 | API | environment variable `DATABASE_URL` | unset = SQLite file `api/educonnect.db`; `postgresql://…` = Postgres |
 
@@ -58,7 +66,7 @@ Moving to your own domain later: add the domain to the Vercel project, then chan
 
 The API in `api/` deploys to Vercel as a Python function (`api/index.py`, `api/vercel.json`, region Singapore `sin1`)
 with a free **Neon Postgres** database. Vercel can't keep a SQLite file or run the C# website: the website runs on
-this PC (`start.ps1 -Server online`) or on a host that runs .NET (see **Deploy the website** below).
+this PC (`start.ps1`) or on a host that runs .NET (see **Deploy the website** below).
 
 Deploy a new API version: `cd api && npx vercel --prod` (or connect the GitHub repo to the Vercel project with
 Root Directory `api`, then every push to `main` deploys).
@@ -88,7 +96,7 @@ Settings on the host (environment variables):
 |---|---|
 | `Api__Server` | `online` (already set in the Dockerfile) |
 | `Api__ServiceKeys__online` | the same secret as `EDU_SERVICE_KEY` on Vercel (live updates) |
-| `Auth__ShowDemoAccounts` | `false` (Dockerfile default) hides the demo accounts on the login page |
+| `Auth__ShowDemoAccounts` | `false` (default) hides the demo accounts on the login page |
 | `DataProtection__KeysPath` | a folder on a persistent disk, so logins survive redeploys (default `/app/keys`) |
 
 Check it at `<site>/healthz` → `"live": true` means it receives live updates from the API.
