@@ -41,14 +41,15 @@ cd web && dotnet run --urls http://localhost:5080
 | Part | Setting | Values |
 |---|---|---|
 | Website | `web/appsettings.json` → `Api:Server` (or `start.ps1 -Server online`) | `local` / `online`, addresses in `Api:Servers` |
-| Phone app | `mobile/lib/config.dart` → `ServerConfig.online` / `local`, default `initial` | the user can also pick or type one on the login screen (remembered) |
+| Phone app | `mobile/lib/config.dart` → `ServerConfig.online` | always the online server; developer builds (`--dart-define=EDU_DEV=true`) can switch |
 | API | environment variable `DATABASE_URL` | unset = SQLite file `api/educonnect.db`; `postgresql://…` = Postgres |
 
 How to check which one is used:
 - Website: top bar shows **Live · Local server** or **Live · Online · host** (red **Offline** if it can't reach it).
-- Phone: badge on the login screen: **Connected · Online** (green), **Can't reach …** (red) or **Offline demo data** (amber).
-  Tap it to switch, type your own domain (`api.yourschool.com` → `https://api.yourschool.com`) and **Test connection**.
+- Phone: badge on the login screen: **Connected · Online** (green) or **Can't reach …** (red). Tap it to check again.
 - API: open `<server>/health` → `"server": "vercel" | "local"`, `"database": "postgres" | "sqlite"`.
+  On Vercel it must say `postgres`; with `sqlite` the data is temporary and `/health` shows a `warning`.
+- Website when deployed: `<site>/healthz` → API address and whether live updates are connected.
 
 Moving to your own domain later: add the domain to the Vercel project, then change `Api:Servers:online` in
 `web/appsettings.json` and `ServerConfig.online` in `mobile/lib/config.dart` (and rebuild the app). Nothing else.
@@ -56,8 +57,11 @@ Moving to your own domain later: add the domain to the Vercel project, then chan
 ## Online server on Vercel (free)
 
 The API in `api/` deploys to Vercel as a Python function (`api/index.py`, `api/vercel.json`, region Singapore `sin1`)
-with a free **Neon Postgres** database. Vercel can't keep a SQLite file or run the C# website, so the website
-runs on this PC and uses the online API (`start.ps1 -Server online`).
+with a free **Neon Postgres** database. Vercel can't keep a SQLite file or run the C# website: the website runs on
+this PC (`start.ps1 -Server online`) or on a host that runs .NET (see **Deploy the website** below).
+
+Deploy a new API version: `cd api && npx vercel --prod` (or connect the GitHub repo to the Vercel project with
+Root Directory `api`, then every push to `main` deploys).
 
 Environment variables on the Vercel project:
 
@@ -72,18 +76,41 @@ serverless functions can't hold permanent connections.
 
 > The demo accounts and passwords below are public. Change them (or remove the demo users) before real use.
 
-### Phone app connected to the local API
+## Deploy the website
 
-To use the API on this PC instead (pick **This PC (USB)** on the login screen), forward the port from the phone
-to this PC (`start.ps1` does this when it finds adb):
+The website can run on this PC (above) or on any host that runs Docker or .NET 10 (Render, Railway, Fly.io,
+Azure App Service, a VPS). `web/Dockerfile` builds it; it listens on port 8080 (or `PORT` if the host sets one)
+and works behind the host's HTTPS proxy. It needs WebSockets (Blazor Server), which these hosts support.
+
+Settings on the host (environment variables):
+
+| Name | Value |
+|---|---|
+| `Api__Server` | `online` (already set in the Dockerfile) |
+| `Api__ServiceKeys__online` | the same secret as `EDU_SERVICE_KEY` on Vercel (live updates) |
+| `Auth__ShowDemoAccounts` | `false` (Dockerfile default) hides the demo accounts on the login page |
+| `DataProtection__KeysPath` | a folder on a persistent disk, so logins survive redeploys (default `/app/keys`) |
+
+Check it at `<site>/healthz` → `"live": true` means it receives live updates from the API.
+
+## Phone app
+
+A normal build always connects to the online server (`ServerConfig.online` in `mobile/lib/config.dart`):
 
 ```bash
-adb reverse tcp:8000 tcp:8000          # repeat after the phone reconnects
 cd mobile && flutter build apk --release && adb install -r build/app/outputs/flutter-apk/app-release.apk
 ```
 
-- The login screen shows the server. Tap it to change the address or to switch to **offline demo** data.
+- Users stay signed in (the session is kept in the phone's secure storage) until they log out.
 - Same accounts as the web. Anything done on the phone appears on the web instantly, and the other way round.
+
+Developer build, to also pick **This PC (USB)**, type an address, use offline demo data, and see the demo accounts:
+
+```bash
+adb reverse tcp:8000 tcp:8000          # lets the phone reach the API on this PC; repeat after reconnecting
+cd mobile && flutter run --dart-define=EDU_DEV=true
+```
+
 - Plain HTTP is allowed only to `127.0.0.1`/`localhost` (`android/app/src/main/res/xml/network_security_config.xml`).
   For a real school server use HTTPS.
 - Build an offline-only app with `flutter build apk --dart-define=EDU_SERVER=`.

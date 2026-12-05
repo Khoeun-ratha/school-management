@@ -3,8 +3,26 @@ using EduConnect.Web.Components;
 using EduConnect.Web.Services;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.HttpOverrides;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Hosting: many hosts (Render, Railway, Fly.io…) give the port in PORT and put HTTPS in front of the app.
+if (Environment.GetEnvironmentVariable("PORT") is { Length: > 0 } port && Environment.GetEnvironmentVariable("ASPNETCORE_URLS") is null)
+    builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
+builder.Services.Configure<ForwardedHeadersOptions>(o =>
+{
+    o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
+    o.KnownIPNetworks.Clear(); // the host's proxy address isn't known in advance
+    o.KnownProxies.Clear();
+});
+
+// Keys that encrypt the login cookie. Keep them in a folder that survives restarts/redeploys
+// (DataProtection:KeysPath, e.g. a mounted disk) or everyone is logged out on every deploy.
+var dp = builder.Services.AddDataProtection().SetApplicationName("EduConnect.Web");
+if (builder.Configuration["DataProtection:KeysPath"] is { Length: > 0 } keys)
+    dp.PersistKeysToFileSystem(new DirectoryInfo(keys));
 
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 
@@ -33,6 +51,10 @@ builder.Services.AddScoped<UiState>();
 
 var app = builder.Build();
 app.Logger.LogInformation("Using API: {Name} ({Url})", server.Name, server.Url);
+if (!server.IsLocal && string.IsNullOrEmpty(server.ServiceKey))
+    app.Logger.LogWarning("No service key for {Name}: live updates won't work. Set Api:ServiceKeys:{Name} (env Api__ServiceKeys__{Name}).", server.Name, server.Name, server.Name);
+
+app.UseForwardedHeaders();
 
 if (!app.Environment.IsDevelopment())
 {
@@ -71,6 +93,7 @@ async Task<IResult> SignOut(HttpContext ctx, ApiClient api, bool? expired)
     await ctx.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
     return Results.Redirect(expired == true ? "/login?expired=1" : "/login");
 }
+app.MapGet("/healthz", (LiveBus bus) => Results.Ok(new { ok = true, api = server.Url.ToString(), live = bus.Connected })).AllowAnonymous();
 app.MapPost("/account/logout", SignOut);
 app.MapGet("/account/logout", SignOut);
 

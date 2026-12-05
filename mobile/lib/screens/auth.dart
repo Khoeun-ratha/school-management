@@ -248,7 +248,7 @@ class _LoginScreenState extends State<LoginScreen> {
             const SizedBox(height: 4),
             PrimaryButton('Log In', loading: _loading, onPressed: _login),
             const SizedBox(height: 10),
-            Center(child: ServerBadge(key: const Key('server'), onTap: () => _serverSheet(context))),
+            Center(child: ServerBadge(key: const Key('server'), onTap: ServerConfig.devTools ? () => _serverSheet(context) : () => s.checkServer())),
             if (s.server == null) ...[
             const SizedBox(height: 18),
             Center(
@@ -263,6 +263,8 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
             ),
             ],
+            // Demo accounts: offline demo data and developer builds only.
+            if (s.server == null || ServerConfig.devTools) ...[
             const SizedBox(height: 22),
             AppCard(
               padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
@@ -301,6 +303,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
               ]),
             ),
+            ],
             const SizedBox(height: 18),
             Row(mainAxisAlignment: MainAxisAlignment.center, children: [
               const Text('New to EduConnect? ', style: TextStyle(color: C.muted, fontSize: 13)),
@@ -768,7 +771,7 @@ class ServerBadge extends StatelessWidget {
             const SizedBox(width: 6),
             Flexible(child: Text(text, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color))),
             const SizedBox(width: 4),
-            const Icon(Icons.expand_more_rounded, size: 16, color: C.dim),
+            const Icon(ServerConfig.devTools ? Icons.expand_more_rounded : Icons.refresh_rounded, size: 16, color: C.dim),
           ]),
           if (s.server != null)
             Text(s.serverStatus == 'down' && s.serverNote != null ? s.serverNote! : s.server!, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: C.dim)),

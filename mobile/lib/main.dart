@@ -10,9 +10,10 @@ import 'theme.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(statusBarColor: Colors.transparent, statusBarIconBrightness: Brightness.light, systemNavigationBarColor: C.bg2));
-  // The default server is set in lib/config.dart; the user's choice on the login screen is remembered.
-  final store = AppStore(server: ServerConfig.initial.isEmpty ? null : ServerConfig.normalize(ServerConfig.initial));
-  await store.loadSettings();
+  // The server is set in lib/config.dart. Only developer builds (EDU_DEV=true) let the user pick another one.
+  final start = ServerConfig.normalize(ServerConfig.initial);
+  final store = AppStore(server: start.isEmpty ? null : start);
+  if (ServerConfig.devTools) await store.loadSettings();
   store.checkServer();
   // The server ended the session (expired, password changed on another device, account deactivated).
   store.onSessionEnded = () => navigatorKey.currentState?.pushAndRemoveUntil(

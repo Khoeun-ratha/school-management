@@ -497,7 +497,9 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
         return {"ok": True, "name": "EduConnect API", "version": app.version,
                 "server": "vercel" if os.environ.get("VERCEL") else "local",
                 "database": "postgres" if path.startswith(("postgres://", "postgresql://")) else "sqlite",
-                "time": now()}
+                "time": now(),
+                **({"warning": "Data is temporary: connect a Postgres database (DATABASE_URL)"}
+                   if os.environ.get("VERCEL") and not path.startswith(("postgres://", "postgresql://")) else {})}
 
     @app.post("/auth/login")
     def login(body: LoginIn, db=Depends(get_db)):
