@@ -178,4 +178,36 @@ void main() {
     parent.dispose();
     admin.dispose();
   });
+
+  test('server auth: one-time password must be replaced; a session ended elsewhere signs out', () async {
+    if (!up) return markTestSkipped('API not running');
+    final admin = Remote(server);
+    await admin.login('admin@educonnect.edu', 'admin123');
+    final teacher = (await admin.get('users') as List).cast<Map<String, dynamic>>().firstWhere((u) => u['role'] == 'teacher' && u['email'] != 'teacher@educonnect.edu');
+    final email = teacher['email'] as String;
+    final oneTime = (await admin.post('users/${teacher['id']}/reset-password') as Map)['password'] as String;
+
+    final s = AppStore(server: server);
+    expect(await s.signInRemote(email, oneTime), isNull);
+    expect(s.mustChangePassword, isTrue);
+    expect(await s.completePasswordChange(oneTime, 'short'), contains('8 characters'));
+    expect(await s.completePasswordChange(oneTime, 'Mobile2025x'), isNull);
+    expect(s.mustChangePassword, isFalse);
+    expect(s.role, Role.teacher);
+    expect(s.students, isNotEmpty);
+
+    // Changing the password on another device ends this session: the app goes back to the login screen.
+    var ended = false;
+    s.onSessionEnded = () => ended = true;
+    final other = Remote(server);
+    await other.login(email, 'Mobile2025x');
+    await other.post('me/password', {'current': 'Mobile2025x', 'new': 'teacher123'}); // back to the demo password
+    await s.sync();
+    expect(ended, isTrue);
+    expect(s.online, isFalse);
+    expect(s.role, isNull);
+    await other.logout();
+    await admin.logout();
+    s.dispose();
+  });
 }

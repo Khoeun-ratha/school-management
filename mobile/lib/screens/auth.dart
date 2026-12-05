@@ -26,6 +26,14 @@ class Logo extends StatelessWidget {
       );
 }
 
+/// Same rule as the server: at least 8 characters with letters and numbers.
+String? passwordRule(String? v) {
+  final p = v ?? '';
+  if (p.length < 8) return 'At least 8 characters';
+  if (!RegExp(r'[A-Za-z]').hasMatch(p) || !RegExp(r'\d').hasMatch(p)) return 'Use both letters and numbers';
+  return null;
+}
+
 Route<T> fadeRoute<T>(Widget page) => PageRouteBuilder<T>(
       transitionDuration: const Duration(milliseconds: 400),
       pageBuilder: (_, _, _) => page,
@@ -49,8 +57,17 @@ class _SplashScreenState extends State<SplashScreen> {
   @override
   void initState() {
     super.initState();
-    Timer(const Duration(milliseconds: 2200), () {
-      if (mounted) Navigator.of(context).pushReplacement(fadeRoute(const LoginScreen()));
+    final s = AppStore.read(context);
+    // Show the splash at least 2.2 s while the saved session (if any) is reopened.
+    final minDelay = Future<void>.delayed(const Duration(milliseconds: 2200));
+    s.restoreSession().catchError((_) => false).then((signedIn) async {
+      await minDelay;
+      if (!mounted) return;
+      if (signedIn && s.role != null) {
+        enterApp(context, s.role!);
+      } else {
+        Navigator.of(context).pushReplacement(fadeRoute(const LoginScreen()));
+      }
     });
   }
 
@@ -100,7 +117,10 @@ class _SplashScreenState extends State<SplashScreen> {
 
 // ----------------------------------------------------------------- Login --
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  const LoginScreen({super.key, this.notice});
+
+  /// Shown above the form, e.g. "Your session has ended".
+  final String? notice;
   @override
   State<LoginScreen> createState() => _LoginScreenState();
 }
@@ -129,9 +149,19 @@ class _LoginScreenState extends State<LoginScreen> {
       if (err != null && err.contains('password')) _pwErr = err;
       if (err != null && !err.contains('password')) _idErr = err;
     });
-    if (err == null) enterApp(context, s.role!);
+    if (err != null) return;
+    if (s.mustChangePassword) {
+      // Signed in with a one-time password from the office: choose a new one before entering.
+      final oneTime = _pw.text;
+      _pw.clear();
+      push(context, ResetPasswordScreen(oneTimePassword: oneTime));
+      return;
+    }
+    _pw.clear();
+    enterApp(context, s.role!);
   }
 
+  /// Demo only (offline data): there is no real biometric check, so it is not offered with a school server.
   Future<void> _fingerprint() async {
     final s = AppStore.read(context);
     final last = s.lastAccount;
@@ -140,13 +170,6 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
     snack(context, 'Biometric verified · ${last.name}', icon: Icons.fingerprint_rounded);
-    if (s.server != null) {
-      final err = await s.signInRemote(last.email, last.password);
-      if (!mounted) return;
-      if (err != null) return snack(context, err, icon: Icons.error_outline_rounded, color: C.red);
-      enterApp(context, last.role);
-      return;
-    }
     await Future.delayed(const Duration(milliseconds: 500));
     if (!mounted) return;
     s.signInAs(last);
@@ -183,6 +206,17 @@ class _LoginScreenState extends State<LoginScreen> {
             const SizedBox(height: 6),
             const Text('Sign in to continue to EduConnect.', textAlign: TextAlign.center, style: TextStyle(color: C.muted)),
             const SizedBox(height: 28),
+            if (widget.notice != null)
+              Container(
+                margin: const EdgeInsets.only(bottom: 16),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(color: C.soft(C.amber), borderRadius: BorderRadius.circular(12), border: Border.all(color: C.amber.withValues(alpha: .35))),
+                child: Row(children: [
+                  const Icon(Icons.info_outline_rounded, size: 18, color: C.amber),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(widget.notice!, style: const TextStyle(fontSize: 13))),
+                ]),
+              ),
             Padding(
               padding: const EdgeInsets.only(bottom: 14),
               child: TextFormField(
@@ -215,6 +249,7 @@ class _LoginScreenState extends State<LoginScreen> {
             PrimaryButton('Log In', loading: _loading, onPressed: _login),
             const SizedBox(height: 10),
             Center(child: ServerBadge(key: const Key('server'), onTap: () => _serverSheet(context))),
+            if (s.server == null) ...[
             const SizedBox(height: 18),
             Center(
               child: InkWell(
@@ -227,6 +262,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
               ),
             ),
+            ],
             const SizedBox(height: 22),
             AppCard(
               padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
@@ -293,25 +329,31 @@ class _RegisterScreenState extends State<RegisterScreen> {
   static const _roles = [Role.student, Role.parent, Role.teacher, Role.admin];
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) {
+    // On a school server only students and parents can ask for an account; staff get theirs from the office.
+    final remote = AppStore.of(context).server != null;
+    final options = remote ? const ['Student', 'Parent'] : const ['Student', 'Parent', 'Teacher', 'Admin'];
+    if (_role >= options.length) _role = 0;
+    return Scaffold(
         appBar: const Header('Create Account', center: true),
         body: Form(
           key: _form,
           child: ListView(padding: const EdgeInsets.fromLTRB(20, 4, 20, 24), children: [
-            const Text('Please fill in the details below to register as a new member within the school system.', textAlign: TextAlign.center, style: TextStyle(color: C.muted, fontSize: 13, height: 1.4)),
+            Text(remote ? 'For students and parents. The school office checks your details before you can log in. Teachers and staff get their login from the office.' : 'Please fill in the details below to register as a new member within the school system.',
+                textAlign: TextAlign.center, style: const TextStyle(color: C.muted, fontSize: 13, height: 1.4)),
             const SizedBox(height: 18),
-            Segmented(options: const ['Student', 'Parent', 'Teacher', 'Admin'], index: _role, onChanged: (i) => setState(() => _role = i)),
+            Segmented(options: options, index: _role, onChanged: (i) => setState(() => _role = i)),
             const SizedBox(height: 18),
             AppField(label: 'Full Name', controller: _name, hint: 'e.g. John Doe', validator: (v) => (v ?? '').trim().length < 2 ? 'Enter your full name' : null),
             AppField(label: 'Email Address', controller: _email, hint: 'john@example.com', keyboard: TextInputType.emailAddress, validator: (v) => !RegExp(r'^\S+@\S+\.\S+$').hasMatch(v ?? '') ? 'Enter a valid email' : _emailErr),
-            AppField(label: 'ID Number', controller: _idNo, hint: _role == 2 || _role == 3 ? 'Staff ID' : 'Student ID', validator: (v) => (v ?? '').trim().isEmpty ? 'Required' : null),
+            AppField(label: _role == 1 ? "Child's Student ID" : 'ID Number', controller: _idNo, hint: _role == 2 || _role == 3 ? 'Staff ID' : 'Student ID', validator: (v) => (v ?? '').trim().isEmpty ? 'Required' : null),
             AppField(
               label: 'Password',
               hint: 'Min. 8 characters',
               controller: _pw,
               obscure: _h1,
               suffix: IconButton(icon: Icon(_h1 ? Icons.visibility_outlined : Icons.visibility_off_outlined), onPressed: () => setState(() => _h1 = !_h1)),
-              validator: (v) => (v ?? '').length < 8 ? 'At least 8 characters' : null,
+              validator: passwordRule,
             ),
             AppField(
               label: 'Confirm Password',
@@ -344,12 +386,14 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 enterApp(c, _roles[_role]);
               }));
             }),
+            if (!remote) ...[
             const Padding(padding: EdgeInsets.symmetric(vertical: 18), child: Row(children: [Expanded(child: Divider()), Padding(padding: EdgeInsets.symmetric(horizontal: 10), child: Text('Or continue with', style: TextStyle(fontSize: 12, color: C.dim))), Expanded(child: Divider())])),
             Row(children: [
               Expanded(child: PrimaryButton('Google', icon: Icons.g_mobiledata_rounded, outlined: true, height: 46, onPressed: () => snack(context, 'Social sign-in is UI only in this demo', icon: Icons.info_outline_rounded, color: C.primary2))),
               const SizedBox(width: 10),
               Expanded(child: PrimaryButton('Apple', icon: Icons.apple_rounded, outlined: true, height: 46, onPressed: () => snack(context, 'Social sign-in is UI only in this demo', icon: Icons.info_outline_rounded, color: C.primary2))),
             ]),
+            ],
             const SizedBox(height: 18),
             Row(mainAxisAlignment: MainAxisAlignment.center, children: [
               const Text('Already have an account? ', style: TextStyle(color: C.muted, fontSize: 13)),
@@ -358,6 +402,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
           ]),
         ),
       );
+  }
 }
 
 // --------------------------------------------------------- Role selection --
@@ -405,8 +450,35 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   final _email = TextEditingController();
   bool _loading = false;
   String? _err;
+  /// School server: the office is asked to reset the password and hands over a one-time password.
+  Future<void> _askOffice() async {
+    if (!_form.currentState!.validate()) return;
+    setState(() => _loading = true);
+    final r = await AppStore.read(context).forgotRemote(_email.text);
+    if (!mounted) return;
+    setState(() => _loading = false);
+    if (!r.ok) return snack(context, r.text, icon: Icons.error_outline_rounded, color: C.red);
+    await showAppSheet(
+      context,
+      (c) => Column(mainAxisSize: MainAxisSize.min, children: [
+        Container(width: 84, height: 84, decoration: BoxDecoration(shape: BoxShape.circle, color: C.soft(C.primary)), child: const Icon(Icons.support_agent_rounded, size: 44, color: C.primary2)),
+        const SizedBox(height: 16),
+        const Text('Request sent', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 6),
+        Text(r.text, textAlign: TextAlign.center, style: const TextStyle(color: C.muted, height: 1.4)),
+        const SizedBox(height: 6),
+        const Text("You'll choose your own password the first time you log in with it.", textAlign: TextAlign.center, style: TextStyle(color: C.dim, fontSize: 12)),
+        const SizedBox(height: 20),
+        PrimaryButton('Back to Log In', onPressed: () => Navigator.pop(c)),
+      ]),
+    );
+    if (mounted) Navigator.pop(context);
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) {
+    final remote = AppStore.of(context).server != null;
+    return Scaffold(
         appBar: const Header('Account Recovery', center: true),
         body: Form(
           key: _form,
@@ -422,14 +494,16 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
             const SizedBox(height: 24),
             const Text('Forgot Password?', textAlign: TextAlign.center, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
             const SizedBox(height: 8),
-            const Text("Don't worry! It happens. Please enter the email address linked to your school account.", textAlign: TextAlign.center, style: TextStyle(color: C.muted, height: 1.4)),
+            Text(remote ? "Don't worry! Enter your school email or student ID and the school office will be asked to reset your password." : "Don't worry! It happens. Please enter the email address linked to your school account.",
+                textAlign: TextAlign.center, style: const TextStyle(color: C.muted, height: 1.4)),
             const SizedBox(height: 28),
-            AppField(label: 'Email Address', controller: _email, hint: 'admin@school.edu', icon: Icons.mail_outline_rounded, keyboard: TextInputType.emailAddress, validator: (v) => !RegExp(r'^\S+@\S+\.\S+$').hasMatch(v ?? '') ? 'Enter a valid email' : _err),
+            if (remote)
+              AppField(label: 'Email or Student ID', controller: _email, hint: 'you@school.edu', icon: Icons.person_outline_rounded, keyboard: TextInputType.emailAddress, validator: (v) => (v ?? '').trim().isEmpty ? 'Enter your email or student ID' : null)
+            else
+              AppField(label: 'Email Address', controller: _email, hint: 'admin@school.edu', icon: Icons.mail_outline_rounded, keyboard: TextInputType.emailAddress, validator: (v) => !RegExp(r'^\S+@\S+\.\S+$').hasMatch(v ?? '') ? 'Enter a valid email' : _err),
             const SizedBox(height: 4),
-            PrimaryButton('Send Instructions', loading: _loading, onPressed: () async {
-              if (AppStore.read(context).server != null) {
-                return snack(context, 'Ask the school office to reset your password · they will give you a new one', icon: Icons.support_agent_rounded, color: C.primary2);
-              }
+            PrimaryButton(remote ? 'Ask the Office to Reset' : 'Send Instructions', loading: _loading, onPressed: () async {
+              if (remote) return _askOffice();
               _err = AppStore.read(context).findAccount(_email.text) == null ? 'No account is registered with this email' : null;
               if (!_form.currentState!.validate()) return;
               setState(() => _loading = true);
@@ -449,6 +523,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           ]),
         ),
       );
+  }
 }
 
 // --------------------------------------------------------------------- OTP --
@@ -574,8 +649,12 @@ class _OtpScreenState extends State<OtpScreen> {
 
 // -------------------------------------------------------- Reset password --
 class ResetPasswordScreen extends StatefulWidget {
-  const ResetPasswordScreen({super.key, this.email});
+  const ResetPasswordScreen({super.key, this.email, this.oneTimePassword});
   final String? email;
+
+  /// Set after signing in on the school server with a one-time password from the office:
+  /// the user must replace it before entering the app.
+  final String? oneTimePassword;
   @override
   State<ResetPasswordScreen> createState() => _ResetPasswordScreenState();
 }
@@ -584,6 +663,19 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
   final _form = GlobalKey<FormState>();
   final _pw = TextEditingController();
   double _strength = 0;
+  bool _saving = false;
+
+  Future<void> _replaceOneTime() async {
+    if (!_form.currentState!.validate()) return;
+    setState(() => _saving = true);
+    final s = AppStore.read(context);
+    final err = await s.completePasswordChange(widget.oneTimePassword!, _pw.text);
+    if (!mounted) return;
+    setState(() => _saving = false);
+    if (err != null) return snack(context, err, icon: Icons.error_outline_rounded, color: C.red);
+    snack(context, 'Password saved · welcome, ${s.account?.name.split(' ').first ?? ''}!');
+    enterApp(context, s.role!);
+  }
 
   void _measure(String v) {
     var s = 0.0;
@@ -598,20 +690,33 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
   Widget build(BuildContext context) {
     final label = _strength <= .25 ? 'Weak' : (_strength <= .5 ? 'Fair' : (_strength < 1 ? 'Good' : 'Strong'));
     final color = _strength <= .25 ? C.red : (_strength <= .5 ? C.amber : C.green);
-    return Scaffold(
-      appBar: const Header('Reset Password', center: true),
+    final oneTime = widget.oneTimePassword != null;
+    return PopScope(
+      // Leaving without a new password signs out (the server allows nothing else with a one-time password).
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop && oneTime && AppStore.read(context).mustChangePassword) AppStore.read(context).logout();
+      },
+      child: Scaffold(
+      appBar: Header(oneTime ? 'Choose Your Password' : 'Reset Password', center: true),
       body: Form(
         key: _form,
         child: ListView(padding: const EdgeInsets.fromLTRB(24, 16, 24, 24), children: [
           const Text('Create a new password', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
           const SizedBox(height: 6),
-          const Text('Your new password must be different from previously used passwords.', style: TextStyle(color: C.muted, height: 1.4)),
+          Text(oneTime ? 'You logged in with a one-time password from the school office. Choose your own password to continue.' : 'Your new password must be different from previously used passwords.',
+              style: const TextStyle(color: C.muted, height: 1.4)),
           const SizedBox(height: 24),
-          AppField(label: 'New Password', controller: _pw, obscure: true, icon: Icons.lock_outline_rounded, onChanged: _measure, validator: (v) => (v ?? '').length < 8 ? 'At least 8 characters' : null),
+          AppField(label: 'New Password', controller: _pw, obscure: true, icon: Icons.lock_outline_rounded, onChanged: _measure, validator: (v) {
+            if (oneTime && v == widget.oneTimePassword) return 'Choose a password different from the one-time password';
+            return passwordRule(v);
+          }),
           Row(children: [Expanded(child: Bar(_strength, color: color, height: 6)), const SizedBox(width: 10), Text(label, style: TextStyle(fontSize: 12, color: color, fontWeight: FontWeight.w700))]),
           const SizedBox(height: 16),
           AppField(label: 'Confirm Password', obscure: true, icon: Icons.lock_outline_rounded, validator: (v) => v != _pw.text ? 'Passwords do not match' : null),
           const SizedBox(height: 8),
+          if (oneTime)
+            PrimaryButton('Save and Continue', loading: _saving, onPressed: _replaceOneTime)
+          else
           PrimaryButton('Reset Password', onPressed: () async {
             if (!_form.currentState!.validate()) return;
             if (widget.email != null) AppStore.read(context).setPassword(widget.email!, _pw.text);
@@ -631,6 +736,7 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
           }),
         ]),
       ),
+    ),
     );
   }
 }

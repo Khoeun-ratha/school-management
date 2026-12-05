@@ -31,9 +31,10 @@
             <div class="card">
                 <h2 class="mb">Change password</h2>
                 <label class="field"><span>Current password</span><input type="password" @bind="_cur" autocomplete="current-password" /></label>
-                <label class="field"><span>New password</span><input type="password" @bind="_new" autocomplete="new-password" /></label>
+                <label class="field"><span>New password</span><input type="password" @bind="_new" autocomplete="new-password" placeholder="8+ characters, letters and numbers" /></label>
                 <label class="field"><span>Confirm new password</span><input type="password" @bind="_confirm" autocomplete="new-password" /></label>
                 <button class="btn" disabled="@Busy" @onclick="ChangePassword">Update password</button>
+                <p class="muted small mt">Changing your password signs you out on your other devices.</p>
             </div>
         </div>
     }
@@ -56,8 +57,14 @@
 
     async Task ChangePassword()
     {
-        if (_new.Length < 6) { Ui.Show("Use at least 6 characters for the new password", error: true); return; }
+        if (_new.Length < 8) { Ui.Show("Use at least 8 characters for the new password", error: true); return; }
+        if (!_new.Any(char.IsLetter) || !_new.Any(char.IsDigit)) { Ui.Show("Use both letters and numbers in the new password", error: true); return; }
         if (_new != _confirm) { Ui.Show("The new passwords don't match", error: true); return; }
-        if (await Run(() => Api.PostAsync("me/password", new { Current = _cur, New = _new }), "Password changed")) _cur = _new = _confirm = "";
+        PasswordChangeResult? r = null;
+        if (await Run(async () => r = await Api.PostAsync<PasswordChangeResult>("me/password", new { Current = _cur, New = _new })))
+        {
+            _cur = _new = _confirm = "";
+            Ui.Show(r!.SignedOutDevices > 0 ? $"Password changed · signed out on {r.SignedOutDevices} other device{(r.SignedOutDevices == 1 ? "" : "s")}" : "Password changed");
+        }
     }
 }

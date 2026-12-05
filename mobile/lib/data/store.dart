@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config.dart';
@@ -41,7 +42,7 @@ class AppStore extends ChangeNotifier {
     Account(email: 'parent@educonnect.edu', password: 'parent123', role: Role.parent, name: 'David Scott'),
   ];
   Account? account; // signed-in account
-  Account? lastAccount; // remembered for fingerprint sign-in
+  Account? lastAccount; // remembered for the demo fingerprint sign-in (offline demo data only)
 
   Account? findAccount(String id) {
     final k = id.trim().toLowerCase();
@@ -502,7 +503,9 @@ class AppStore extends ChangeNotifier {
       remote = null;
       r.logout();
       _resetDemo();
+      _clearSession();
     }
+    mustChangePassword = false;
     role = null;
     account = null;
     notifyListeners();
@@ -1046,7 +1049,16 @@ class AppStore extends ChangeNotifier {
     }
   }
 
+  /// True after signing in with a one-time password from the school office: the server allows
+  /// nothing else until [completePasswordChange] succeeds.
+  bool mustChangePassword = false;
+
+  /// Called when the server no longer accepts the session (expired, password changed elsewhere,
+  /// account deactivated). The app returns to the login screen.
+  void Function()? onSessionEnded;
+
   /// Signs in on the school server. Returns null on success, otherwise an error.
+  /// On success check [mustChangePassword] before entering the app.
   Future<String?> signInRemote(String id, String password) async {
     final r = Remote(server!);
     try {
@@ -1054,15 +1066,14 @@ class AppStore extends ChangeNotifier {
       final u = res['user'] as Map<String, dynamic>;
       remote = r;
       serverStatus = 'ok';
-      await sync();
-      final rl = Role.values.firstWhere((x) => x.name == u['role']);
-      account = Account(email: u['email'] as String, password: password, role: rl, name: u['name'] as String, loginId: u['login_id'] as String?);
-      lastAccount = account;
-      role = rl;
-      r.startLive(_onLive);
-      _syncTimer?.cancel();
-      _syncTimer = Timer.periodic(const Duration(seconds: 45), (_) => sync());
-      notifyListeners();
+      account = _accountOf(u);
+      role = account!.role;
+      mustChangePassword = u['must_change_password'] == true;
+      if (mustChangePassword) {
+        notifyListeners();
+        return null; // the session is not kept until a new password is chosen
+      }
+      await _startOnline(r);
       return null;
     } on ApiError catch (e) {
       remote = null;
@@ -1072,6 +1083,100 @@ class AppStore extends ChangeNotifier {
         notifyListeners();
       }
       return e.status == 401 ? 'Incorrect email, ID or password' : e.message;
+    }
+  }
+
+  /// Replaces the one-time password after [signInRemote] and opens the session.
+  Future<String?> completePasswordChange(String current, String next) async {
+    final r = remote;
+    if (r == null) return 'Not signed in';
+    try {
+      await r.post('me/password', {'current': current, 'new': next});
+      mustChangePassword = false;
+      await _startOnline(r);
+      return null;
+    } on ApiError catch (e) {
+      return e.message;
+    }
+  }
+
+  static Account _accountOf(Map<String, dynamic> u) => Account(
+      email: u['email'] as String,
+      password: '', // never kept: the server session token is used instead
+      role: Role.values.firstWhere((x) => x.name == u['role']),
+      name: u['name'] as String,
+      loginId: u['login_id'] as String?);
+
+  Future<void> _startOnline(Remote r) async {
+    await sync();
+    r.startLive(_onLive);
+    _syncTimer?.cancel();
+    _syncTimer = Timer.periodic(const Duration(seconds: 45), (_) => sync());
+    await _saveSession(r);
+    notifyListeners();
+  }
+
+  // ------------------------------------------------------ saved session --
+  // The session token (not the password) is kept in the phone's secure storage (Android Keystore /
+  // iOS Keychain), so the app opens signed in until the user logs out or the server ends the session.
+  static const _secure = FlutterSecureStorage();
+  static const _sessionKey = 'session';
+
+  Future<void> _saveSession(Remote r) async {
+    try {
+      await _secure.write(key: _sessionKey, value: '${r.base}\n${r.token}');
+    } catch (_) {
+      // no secure storage (tests, unsupported platform): the user signs in at each start
+    }
+  }
+
+  Future<void> _clearSession() async {
+    try {
+      await _secure.delete(key: _sessionKey);
+    } catch (_) {}
+  }
+
+  /// Reopens the saved session on [server], if there is one and the server still accepts it.
+  /// Returns true when signed in.
+  Future<bool> restoreSession() async {
+    if (server == null || online) return online;
+    String? saved;
+    try {
+      saved = await _secure.read(key: _sessionKey);
+    } catch (_) {
+      return false;
+    }
+    final parts = saved?.split('\n');
+    if (parts == null || parts.length != 2 || parts[0] != server) return false;
+    final r = Remote(server!)..token = parts[1];
+    try {
+      final me = await r.get('me') as Map<String, dynamic>;
+      if (me['must_change_password'] == true) throw ApiError(401, 'one-time password');
+      remote = r;
+      serverStatus = 'ok';
+      account = _accountOf(me);
+      role = account!.role;
+      await _startOnline(r);
+      return true;
+    } on ApiError catch (e) {
+      if (e.status == 401) await _clearSession(); // ended on the server; offline: keep it for next time
+      return false;
+    }
+  }
+
+  /// The server refused the session: sign out locally and go back to the login screen.
+  void _sessionEnded() {
+    logout();
+    onSessionEnded?.call();
+  }
+
+  /// "Forgot password": asks the school office to reset it. Returns the message to show.
+  Future<({bool ok, String text})> forgotRemote(String login) async {
+    try {
+      final r = await Remote(server!).post('auth/forgot', {'login': login.trim()}) as Map<String, dynamic>;
+      return (ok: true, text: '${r['message']}');
+    } on ApiError catch (e) {
+      return (ok: false, text: e.message);
     }
   }
 
@@ -1102,7 +1207,6 @@ class AppStore extends ChangeNotifier {
   Future<String?> changePasswordRemote(String current, String next) async {
     try {
       await remote!.post('me/password', {'current': current, 'new': next});
-      account?.password = next;
       return null;
     } on ApiError catch (e) {
       return e.message;
@@ -1171,8 +1275,8 @@ class AppStore extends ChangeNotifier {
     } on ApiError catch (e) {
       syncError = e.message;
       if (e.status == 401 && identical(remote, r)) {
-        remote = null;
         r.stopLive();
+        _sessionEnded();
       }
     } finally {
       syncing = false;

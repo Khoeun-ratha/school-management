@@ -35,7 +35,7 @@
             </div>
             <label class="field"><span>Student ID (from the school card)</span><InputText @bind-Value="Input.StudentNo" placeholder="STU-2024-0891" /><ValidationMessage For="() => Input.StudentNo" /></label>
             <div class="row2">
-                <label class="field"><span>Password</span><InputText type="password" @bind-Value="Input.Password" autocomplete="new-password" /><ValidationMessage For="() => Input.Password" /></label>
+                <label class="field"><span>Password</span><InputText type="password" @bind-Value="Input.Password" autocomplete="new-password" placeholder="8+ characters, letters and numbers" /><ValidationMessage For="() => Input.Password" /></label>
                 <label class="field"><span>Confirm password</span><InputText type="password" @bind-Value="Input.Confirm" autocomplete="new-password" /><ValidationMessage For="() => Input.Confirm" /></label>
             </div>
             <button class="btn block" type="submit">Send request</button>
@@ -71,7 +71,9 @@
         [Required(ErrorMessage = "Enter your email"), EmailAddress(ErrorMessage = "Enter a valid email")] public string Email { get; set; } = "";
         public string? Phone { get; set; }
         [Required(ErrorMessage = "Enter the student ID")] public string StudentNo { get; set; } = "";
-        [Required(ErrorMessage = "Choose a password"), MinLength(6, ErrorMessage = "Use at least 6 characters")] public string Password { get; set; } = "";
+        [Required(ErrorMessage = "Choose a password"), MinLength(8, ErrorMessage = "Use at least 8 characters")]
+        [RegularExpression(@"^(?=.*[A-Za-z])(?=.*\d).+$", ErrorMessage = "Use both letters and numbers")]
+        public string Password { get; set; } = "";
         [Compare(nameof(Password), ErrorMessage = "Passwords don't match")] public string Confirm { get; set; } = "";
     }
 }

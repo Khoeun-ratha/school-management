@@ -68,7 +68,7 @@ public class AppPage : ComponentBase, IDisposable
         }
         catch (ApiException ex) when (ex.Status == 401)
         {
-            Nav.NavigateTo("/account/logout", forceLoad: true);
+            Nav.NavigateTo("/account/logout?expired=1", forceLoad: true);
         }
         catch (ApiException ex)
         {
@@ -112,7 +112,7 @@ public class AppPage : ComponentBase, IDisposable
         }
         catch (ApiException ex) when (ex.Status == 401)
         {
-            Nav.NavigateTo("/account/logout", forceLoad: true);
+            Nav.NavigateTo("/account/logout?expired=1", forceLoad: true);
             return false;
         }
         catch (ApiException ex)

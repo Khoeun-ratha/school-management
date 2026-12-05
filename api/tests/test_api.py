@@ -39,8 +39,9 @@ def test_login_each_role_and_errors(client):
         h = login(client, who, pw)
         assert client.get("/me", headers=h).json()["role"] == role
         assert client.get("/dashboard", headers=h).status_code == 200
-    assert client.post("/auth/login", json={"login": "x@y.z", "password": "a"}).json()["detail"].startswith("No account")
-    assert client.post("/auth/login", json={"login": ADMIN[0], "password": "bad"}).json()["detail"] == "Incorrect password"
+    # Unknown login and wrong password get the same answer (doesn't reveal which accounts exist).
+    assert client.post("/auth/login", json={"login": "x@y.z", "password": "a"}).json()["detail"] == "Incorrect email, ID or password"
+    assert client.post("/auth/login", json={"login": ADMIN[0], "password": "bad"}).json()["detail"] == "Incorrect email, ID or password"
     assert client.get("/me").status_code == 401
 
 
@@ -55,15 +56,18 @@ def test_role_permissions(client):
 
 
 def test_register_approve_login(client):
-    r = client.post("/auth/register", json={"name": "Jane Doe", "email": "jane@mail.com", "password": "secret1",
+    weak = client.post("/auth/register", json={"name": "Jane Doe", "email": "jane@mail.com", "password": "secret",
+                                               "role": "parent", "student_no": "STU-2024-0891"})
+    assert weak.status_code == 422 and "8 characters" in weak.json()["detail"]
+    r = client.post("/auth/register", json={"name": "Jane Doe", "email": "jane@mail.com", "password": "secret12",
                                             "role": "parent", "student_no": "STU-2024-0891"})
     assert r.status_code == 200
-    assert client.post("/auth/login", json={"login": "jane@mail.com", "password": "secret1"}).status_code == 403  # pending
+    assert client.post("/auth/login", json={"login": "jane@mail.com", "password": "secret12"}).status_code == 403  # pending
     a = login(client, *ADMIN)
     assert client.post(f"/users/{r.json()['user_id']}/approve", headers=a, json={"student_id": r.json()["student_id"]}).status_code == 200
-    h = login(client, "jane@mail.com", "secret1")
+    h = login(client, "jane@mail.com", "secret12")
     assert client.get("/me", headers=h).json()["children"][0]["name"] == "Michael Scott"
-    assert client.post("/auth/register", json={"name": "Jo", "email": "jane@mail.com", "password": "secret1",
+    assert client.post("/auth/register", json={"name": "Jo", "email": "jane@mail.com", "password": "secret12",
                                                "role": "parent", "student_no": "STU-2024-0891"}).status_code == 409
 
 
@@ -143,6 +147,9 @@ def test_enrol_student_creates_logins(client):
     s = login(client, creds["student"]["login"], creds["student"]["password"])
     assert client.get("/me", headers=s).json()["student"]["name"] == "Nina Park"
     p = login(client, creds["parent"]["login"], creds["parent"]["password"])
+    # One-time password: nothing else works until the parent picks their own password.
+    assert client.get("/fees", headers=p).status_code == 403
+    assert client.post("/me/password", headers=p, json={"current": creds["parent"]["password"], "new": "SunPark2024"}).status_code == 200
     fees = client.get("/fees", headers=p).json()
     assert fees[0]["title"] == "Admission Fee"
 
@@ -219,3 +226,103 @@ def test_postgres_sql_translation():
     q, ret = PgConnection.translate("SELECT * FROM users WHERE name LIKE '%a%' AND id=?")
     assert q == "SELECT * FROM users WHERE name LIKE '%%a%%' AND id=%s" and not ret
     assert PgConnection.translate("SELECT 1 FROM classes WHERE id IS NOT ?")[0] == "SELECT 1 FROM classes WHERE id IS DISTINCT FROM %s"
+
+
+def test_session_token_is_stored_hashed_and_logout_ends_it(client, tmp_path):
+    h = login(client, *PARENT)
+    token = h["Authorization"].split()[1]
+    if not PG:
+        import sqlite3
+        con = sqlite3.connect(tmp_path / "test.db")
+        stored = [r[0] for r in con.execute("SELECT token FROM sessions")]
+        con.close()
+        assert token not in stored and all(len(t) == 64 for t in stored)
+    assert client.post("/auth/logout", headers=h).status_code == 200
+    assert client.get("/me", headers=h).status_code == 401
+
+
+def test_expired_session_is_refused(client, monkeypatch):
+    import app.main as m
+    monkeypatch.setattr(m, "SESSION_DAYS", -1)  # every new session is already over
+    h = login(client, *PARENT)
+    assert client.get("/me", headers=h).status_code == 401
+
+
+def test_lockout_after_wrong_passwords(client):
+    for _ in range(5):
+        assert client.post("/auth/login", json={"login": TEACHER[0], "password": "wrong"}).status_code == 401
+    r = client.post("/auth/login", json={"login": TEACHER[0], "password": TEACHER[1]})
+    assert r.status_code == 429 and "Try again in 15 minutes" in r.json()["detail"]
+    a = login(client, *ADMIN)
+    t = next(u for u in client.get("/users", headers=a).json() if u["email"] == TEACHER[0])
+    assert t["locked"]
+    # The office resets the password: that unlocks the account and hands out a one-time password.
+    pw = client.post(f"/users/{t['id']}/reset-password", headers=a).json()["password"]
+    assert len(pw) == 10
+    h = login(client, TEACHER[0], pw)
+    me = client.get("/me", headers=h).json()
+    assert me["must_change_password"]
+    assert client.get("/dashboard", headers=h).status_code == 403
+    assert client.post("/me/password", headers=h, json={"current": pw, "new": "short"}).status_code == 422
+    assert client.post("/me/password", headers=h, json={"current": pw, "new": "Teach2025x"}).status_code == 200
+    assert client.get("/dashboard", headers=h).status_code == 200
+
+
+def test_successful_login_resets_failed_count(client):
+    for _ in range(4):
+        client.post("/auth/login", json={"login": PARENT[0], "password": "wrong"})
+    login(client, *PARENT)
+    for _ in range(4):
+        client.post("/auth/login", json={"login": PARENT[0], "password": "wrong"})
+    login(client, *PARENT)  # not locked: the count started again
+
+
+def test_password_change_signs_out_other_devices(client):
+    phone = login(client, *PARENT)
+    web = login(client, *PARENT)
+    assert client.post("/me/password", headers=web, json={"current": PARENT[1], "new": PARENT[1]}).status_code == 422  # same
+    assert client.post("/me/password", headers=web, json={"current": PARENT[1], "new": "parent-parent"}).status_code == 422  # contains no digit
+    r = client.post("/me/password", headers=web, json={"current": PARENT[1], "new": "Garden2025"})
+    assert r.status_code == 200 and r.json()["signed_out_devices"] == 1
+    assert client.get("/me", headers=phone).status_code == 401
+    assert client.get("/me", headers=web).status_code == 200
+    n = client.get("/notifications", headers=web).json()["items"][0]
+    assert n["title"] == "Password changed"
+
+
+def test_forgot_password_alerts_office_once(client):
+    for who in ("nobody@mail.com", PARENT[0], PARENT[0]):
+        r = client.post("/auth/forgot", json={"login": who})
+        assert r.status_code == 200 and r.json()["ok"]  # same answer for unknown accounts
+    a = login(client, *ADMIN)
+    alerts = [n for n in client.get("/notifications", headers=a).json()["items"] if n["title"] == "Password reset requested"]
+    assert len(alerts) == 1 and "David Scott" in alerts[0]["body"]
+    parent = next(u for u in client.get("/users", headers=a).json() if u["email"] == PARENT[0])
+    assert parent["reset_requested"] and alerts[0]["link"] == f"/users?reset={parent['id']}"
+
+
+def test_old_database_is_migrated(tmp_path):
+    """A database made by the first release (raw tokens, old hash format) keeps working."""
+    import sqlite3
+    from app import db as dbm
+    path = tmp_path / "old.db"
+    con = sqlite3.connect(path)
+    con.executescript("""
+CREATE TABLE users(id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE COLLATE NOCASE, login_id TEXT UNIQUE COLLATE NOCASE,
+  password_hash TEXT NOT NULL, role TEXT NOT NULL, name TEXT NOT NULL, phone TEXT, status TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL);
+CREATE TABLE sessions(token TEXT PRIMARY KEY, user_id INTEGER NOT NULL, created_at TEXT NOT NULL);
+""")
+    import hashlib
+    legacy = "pbkdf2$" + "ab" * 16 + "$" + hashlib.pbkdf2_hmac("sha256", b"oldpass1", bytes.fromhex("ab" * 16), 120_000).hex()
+    con.execute("INSERT INTO users(email,password_hash,role,name,created_at) VALUES('old@mail.com',?,'admin','Old Admin','2024-01-01')", (legacy,))
+    con.execute("INSERT INTO sessions VALUES('raw-token', 1, '2024-01-01')")
+    con.commit()
+    con.close()
+    with TestClient(create_app(str(path), seed=False)) as c:
+        assert c.get("/me", headers={"Authorization": "Bearer raw-token"}).status_code == 401  # old sessions end
+        h = login(c, "old@mail.com", "oldpass1")
+        assert c.get("/me", headers=h).json()["name"] == "Old Admin"
+    con = sqlite3.connect(path)
+    stored = con.execute("SELECT password_hash FROM users").fetchone()[0]
+    con.close()
+    assert stored.startswith("pbkdf2_sha256$") and dbm.check_password("oldpass1", stored)  # upgraded at login

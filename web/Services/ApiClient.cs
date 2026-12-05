@@ -46,6 +46,11 @@ public class ApiClient(HttpClient http, AuthenticationStateProvider auth)
     };
 
     public const string TokenClaim = "api_token";
+    public const string MustChangeClaim = "must_change_password";
+
+    /// <summary>Only same-site paths ("/x"), never "//host" or "/\host", which browsers treat as another site.</summary>
+    public static string SafeReturnUrl(string? url) =>
+        !string.IsNullOrEmpty(url) && url[0] == '/' && (url.Length == 1 || (url[1] != '/' && url[1] != '\\')) ? url : "/";
 
     private string? _token;
 

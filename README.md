@@ -100,6 +100,22 @@ cd mobile && flutter build apk --release && adb install -r build/app/outputs/flu
 Other seeded teachers use `teacher123`, and students/parents use `student123` / `parent123`.
 Passwords are stored hashed (PBKDF2). Accounts created in the portal get a one-time password shown to the admin.
 
+### Sign-in rules (API, web and phone)
+
+- **Passwords:** at least 8 characters with letters and numbers; they can't contain the user's email, ID or name.
+- **One-time passwords:** accounts made by the office (enrolment, new teacher, **Reset**) must choose their own
+  password at the first login. The API allows nothing else until they do.
+- **Wrong passwords:** the answer is always "Incorrect email, ID or password". After 5 wrong passwords in a row the
+  account is locked for 15 minutes (**Locked** in Accounts). A reset by the office also unlocks it.
+- **Forgot password:** the login screen sends a request to the office (notification + **Reset requested** in Accounts).
+  The office presses **Reset** and gives the person the one-time password.
+- **Sessions:** end after 30 days without use, at logout, on deactivation or reset, and on every other device when the
+  password is changed. Only a hash of each session token is stored. The phone keeps its session in secure storage
+  and opens signed in; when the server ends a session, the web and phone return to the login screen.
+- Settings (API environment variables): `EDU_SESSION_DAYS` (30), `EDU_LOCK_AFTER` (5), `EDU_LOCK_MINUTES` (15),
+  `EDU_PBKDF2_ITERATIONS` (120000; existing hashes are upgraded at the next login when raised).
+- Website: set `Auth:ShowDemoAccounts` to `false` in `web/appsettings.json` to hide the demo accounts on the login page.
+
 ## Web portal: processes
 
 | Role | What they can do |

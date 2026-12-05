@@ -25,8 +25,11 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(
   id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE COLLATE NOCASE, login_id TEXT UNIQUE COLLATE NOCASE,
   password_hash TEXT NOT NULL, role TEXT NOT NULL, name TEXT NOT NULL, phone TEXT,
-  status TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, created_at TEXT NOT NULL);
+  status TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL,
+  must_change INTEGER NOT NULL DEFAULT 0, failed_logins INTEGER NOT NULL DEFAULT 0, locked_until TEXT, reset_requested_at TEXT);
+CREATE TABLE IF NOT EXISTS sessions(
+  token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, created_at TEXT NOT NULL,
+  expires_at TEXT, last_used_at TEXT);
 CREATE TABLE IF NOT EXISTS teachers(
   id INTEGER PRIMARY KEY, user_id INTEGER UNIQUE REFERENCES users(id), name TEXT NOT NULL, email TEXT NOT NULL,
   phone TEXT, subject TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'Active');
@@ -182,23 +185,110 @@ def today() -> dt.date:
 
 
 # ------------------------------------------------------------------ passwords --
-def hash_password(pw: str) -> str:
+# PBKDF2-SHA256 cost. Raise EDU_PBKDF2_ITERATIONS when the server is fast enough (OWASP suggests 600 000);
+# existing hashes are upgraded automatically the next time each user logs in.
+PBKDF2_ITERATIONS = int(os.environ.get("EDU_PBKDF2_ITERATIONS", "120000"))
+_LEGACY_ITERATIONS = 120_000  # hashes stored as pbkdf2$salt$hash (before the cost was recorded)
+PASSWORD_MIN, PASSWORD_MAX = 8, 128
+
+
+def hash_password(pw: str, iterations: int | None = None) -> str:
+    n = iterations or PBKDF2_ITERATIONS
     salt = secrets.token_hex(16)
-    h = hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(salt), 120_000).hex()
-    return f"pbkdf2${salt}${h}"
+    h = hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(salt), n).hex()
+    return f"pbkdf2_sha256${n}${salt}${h}"
+
+
+def _parse_hash(stored: str) -> tuple[int, str, str] | None:
+    parts = (stored or "").split("$")
+    try:
+        if len(parts) == 4 and parts[0] == "pbkdf2_sha256":
+            return int(parts[1]), parts[2], parts[3]
+        if len(parts) == 3 and parts[0] == "pbkdf2":
+            return _LEGACY_ITERATIONS, parts[1], parts[2]
+    except ValueError:
+        pass
+    return None
 
 
 def check_password(pw: str, stored: str) -> bool:
-    try:
-        _, salt, h = stored.split("$")
-    except ValueError:
+    parsed = _parse_hash(stored)
+    if not parsed or len(pw) > PASSWORD_MAX:
         return False
-    calc = hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(salt), 120_000).hex()
+    n, salt, h = parsed
+    calc = hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(salt), n).hex()
     return secrets.compare_digest(calc, h)
 
 
+def needs_rehash(stored: str) -> bool:
+    parsed = _parse_hash(stored)
+    return parsed is None or not stored.startswith("pbkdf2_sha256$") or parsed[0] != PBKDF2_ITERATIONS
+
+
+# Hash of a random password: checked when the login is unknown so that a wrong login takes as long as a
+# wrong password (the response time doesn't reveal which accounts exist).
+DUMMY_HASH = hash_password(secrets.token_hex(8))
+
+
+def password_problem(pw: str, *avoid: str | None) -> str | None:
+    """Why a new password is not acceptable, or None."""
+    if len(pw) < PASSWORD_MIN:
+        return f"Use at least {PASSWORD_MIN} characters for the password"
+    if len(pw) > PASSWORD_MAX:
+        return f"Use at most {PASSWORD_MAX} characters for the password"
+    if not re.search(r"[A-Za-z]", pw) or not re.search(r"\d", pw):
+        return "Use both letters and numbers in the password"
+    low = pw.lower()
+    for a in avoid:
+        if a and len(a) >= 3 and (a.lower() in low or low in a.lower()):
+            return "The password can't contain your email, ID or name"
+    return None
+
+
+_TEMP_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789"  # no 0/O, 1/l/I
+
+
 def temp_password() -> str:
-    return f"Edu{secrets.randbelow(9000) + 1000}"
+    """One-time password handed out by the office (the user must change it at first login)."""
+    while True:
+        pw = "".join(secrets.choice(_TEMP_ALPHABET) for _ in range(10))
+        if re.search(r"[A-Za-z]", pw) and re.search(r"\d", pw):
+            return pw
+
+
+def token_hash(token: str) -> str:
+    """Sessions are stored by the SHA-256 of their token, so a leaked database holds no usable tokens."""
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def later(**delta) -> str:
+    """now() plus a timedelta, in the same text format (comparable as strings)."""
+    return (dt.datetime.fromisoformat(now()) + dt.timedelta(**delta)).isoformat()
+
+
+# Columns added after the first release: (table, column, definition).
+_ADDED_COLUMNS = [
+    ("users", "must_change", "INTEGER NOT NULL DEFAULT 0"),
+    ("users", "failed_logins", "INTEGER NOT NULL DEFAULT 0"),
+    ("users", "locked_until", "TEXT"),
+    ("users", "reset_requested_at", "TEXT"),
+    ("sessions", "expires_at", "TEXT"),
+    ("sessions", "last_used_at", "TEXT"),
+]
+
+
+def migrate(con, pg: bool) -> None:
+    """Brings a database created by an older version up to the current schema."""
+    for table, col, definition in _ADDED_COLUMNS:
+        if pg:
+            have = scalar(con, "SELECT COUNT(*) FROM information_schema.columns WHERE table_name=? AND column_name=?", table, col)
+        else:
+            have = any(r["name"] == col for r in rows(con, f"PRAGMA table_info({table})"))
+        if not have:
+            con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {definition}")
+            if (table, col) == ("sessions", "expires_at"):
+                # Old sessions stored the raw token; they can't be matched any more. Users log in again.
+                con.execute("DELETE FROM sessions")
 
 
 # ----------------------------------------------------------------------- init --
@@ -210,6 +300,7 @@ def init_db(path: str, seed: bool = True) -> None:
             con.execute("SELECT pg_advisory_lock(7310)")
             try:
                 con.executescript(pg_schema())
+                migrate(con, True)
                 if seed and scalar(con, "SELECT COUNT(*) FROM users") == 0:
                     seed_demo(con)
             finally:
@@ -217,6 +308,7 @@ def init_db(path: str, seed: bool = True) -> None:
         else:
             con.execute("PRAGMA journal_mode=WAL")
             con.executescript(SCHEMA)
+            migrate(con, False)
             if seed and scalar(con, "SELECT COUNT(*) FROM users") == 0:
                 seed_demo(con)
     finally:

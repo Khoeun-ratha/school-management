@@ -1,6 +1,7 @@
 @page "/login"
 @inject ApiClient Api
 @inject NavigationManager Nav
+@inject IConfiguration Config
 
 <PageTitle>Log in · EduConnect</PageTitle>
 <div class="auth-card">
@@ -8,12 +9,13 @@
     <p class="muted">Sign in with your school email or student ID.</p>
 
     @if (_error != null) { <div class="alert error"><Icon Name="error" /> @_error</div> }
+    else if (Expired == "1") { <div class="alert info"><Icon Name="schedule" /> Your session has ended. Please log in again.</div> }
 
     <EditForm Model="Input!" method="post" OnValidSubmit="SignInAsync" FormName="login" Enhance="false">
         <DataAnnotationsValidator />
         <label class="field">
             <span>Email or Student ID</span>
-            <InputText @bind-Value="Input.Login" autocomplete="username" placeholder="you@school.edu" />
+            <InputText @bind-Value="Input!.Login" autocomplete="username" placeholder="you@school.edu" />
             <ValidationMessage For="() => Input.Login" />
         </label>
         <label class="field">
@@ -22,20 +24,24 @@
             <ValidationMessage For="() => Input.Password" />
         </label>
         <input type="hidden" name="ReturnUrl" value="@ReturnUrl" />
+        <p class="right small" style="margin:-6px 0 12px"><a href="forgot-password">Forgot password?</a></p>
         <button class="btn block" type="submit">Log in</button>
     </EditForm>
 
-    <div class="demo">
-        <div class="demo-head"><Icon Name="key" /> Demo accounts <span class="muted small">click to fill</span></div>
-        @foreach (var (role, icon, login, pw) in Demo)
-        {
-            <a class="demo-row" href="login?demo=@role&returnUrl=@Uri.EscapeDataString(ReturnUrl ?? "")">
-                <span class="icon-box sm"><Icon Name="@icon" /></span>
-                <span class="grow"><b>@Fmt.Cap(role)</b><small>@login</small></span>
-                <code>@pw</code>
-            </a>
-        }
-    </div>
+    @if (ShowDemo)
+    {
+        <div class="demo">
+            <div class="demo-head"><Icon Name="key" /> Demo accounts <span class="muted small">click to fill</span></div>
+            @foreach (var (role, icon, login, pw) in Demo)
+            {
+                <a class="demo-row" href="login?demo=@role&returnUrl=@Uri.EscapeDataString(ReturnUrl ?? "")">
+                    <span class="icon-box sm"><Icon Name="@icon" /></span>
+                    <span class="grow"><b>@Fmt.Cap(role)</b><small>@login</small></span>
+                    <code>@pw</code>
+                </a>
+            }
+        </div>
+    }
     <p class="center muted">New parent or student? <a href="register">Request an account</a></p>
 </div>
 
@@ -44,7 +50,11 @@
     [SupplyParameterFromForm] LoginInput? Input { get; set; }
     [SupplyParameterFromQuery] string? ReturnUrl { get; set; }
     [SupplyParameterFromQuery(Name = "demo")] string? DemoRole { get; set; }
+    [SupplyParameterFromQuery(Name = "expired")] string? Expired { get; set; }
     string? _error;
+
+    // Set Auth:ShowDemoAccounts to false in appsettings.json once the demo accounts are removed.
+    bool ShowDemo => Config.GetValue("Auth:ShowDemoAccounts", true);
 
     static readonly (string, string, string, string)[] Demo =
     [
@@ -57,7 +67,7 @@
     protected override void OnInitialized()
     {
         Input ??= new();
-        if (HttpMethods.IsGet(HttpContext.Request.Method) && DemoRole != null)
+        if (ShowDemo && HttpMethods.IsGet(HttpContext.Request.Method) && DemoRole != null)
         {
             var d = Demo.FirstOrDefault(x => x.Item1 == DemoRole);
             if (d.Item1 != null) { Input.Login = d.Item3; Input.Password = d.Item4; }
@@ -69,24 +79,30 @@
         try
         {
             var r = await Api.PostAsync<LoginResult>("auth/login", new { Login = Input!.Login.Trim(), Password = Input.Password });
-            var claims = new List<Claim>
-            {
-                new(ClaimTypes.NameIdentifier, r.User.Id.ToString()),
-                new(ClaimTypes.Name, r.User.Name),
-                new(ClaimTypes.Role, r.User.Role),
-                new(ClaimTypes.Email, r.User.Email),
-                new(ApiClient.TokenClaim, r.Token),
-            };
-            var id = new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme);
-            await HttpContext.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(id),
+            await HttpContext.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, Principal(r.User, r.Token),
                 new AuthenticationProperties { IsPersistent = true });
-            var back = ReturnUrl;
-            Nav.NavigateTo(!string.IsNullOrEmpty(back) && back.StartsWith('/') && !back.StartsWith("//") ? back : "/", forceLoad: true);
+            var back = ApiClient.SafeReturnUrl(ReturnUrl);
+            Nav.NavigateTo(r.User.MustChangePassword ? $"/account/password?returnUrl={Uri.EscapeDataString(back)}" : back, forceLoad: true);
         }
         catch (ApiException ex)
         {
             _error = ex.Message;
         }
+    }
+
+    /// <summary>Cookie identity for a signed-in user (also used after a forced password change).</summary>
+    public static ClaimsPrincipal Principal(UserDto u, string token)
+    {
+        var claims = new List<Claim>
+        {
+            new(ClaimTypes.NameIdentifier, u.Id.ToString()),
+            new(ClaimTypes.Name, u.Name),
+            new(ClaimTypes.Role, u.Role),
+            new(ClaimTypes.Email, u.Email),
+            new(ApiClient.TokenClaim, token),
+        };
+        if (u.MustChangePassword) claims.Add(new(ApiClient.MustChangeClaim, "1"));
+        return new ClaimsPrincipal(new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme));
     }
 
     sealed class LoginInput

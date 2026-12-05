@@ -23,7 +23,12 @@
                         <td>@u.Email@if (u.LoginId != null) { <div class="muted small">ID: @u.LoginId</div> }</td>
                         <td><Pill Text="@Fmt.Cap(u.Role)" Kind="blue" /></td>
                         <td class="small">@(u.Linked.Count == 0 ? "–" : string.Join(", ", u.Linked))</td>
-                        <td><Pill Text="@Fmt.Cap(u.Status)" Kind="@(u.Status switch { "active" => "green", "pending" => "amber", _ => "red" })" /></td>
+                        <td>
+                            <Pill Text="@Fmt.Cap(u.Status)" Kind="@(u.Status switch { "active" => "green", "pending" => "amber", _ => "red" })" />
+                            @if (u.Locked) { <Pill Text="Locked" Kind="red" /> }
+                            @if (u.ResetRequested) { <Pill Text="Reset requested" Kind="amber" /> }
+                            else if (u.MustChangePassword && u.Status == "active") { <span class="muted small" title="Has not replaced the one-time password yet">one-time password</span> }
+                        </td>
                         <td class="right nowrap">
                             @if (u.Status == "pending")
                             {
@@ -31,7 +36,7 @@
                             }
                             else
                             {
-                                <button class="btn ghost sm" @onclick="() => Reset(u)" title="Reset password"><Icon Name="key" />Reset</button>
+                                <button class="btn @(u.ResetRequested || u.Locked ? "" : "ghost") sm" @onclick="() => Reset(u)" title="Give a new one-time password (also unlocks the account)"><Icon Name="key" />Reset</button>
                                 @if (u.Id != Me.Id)
                                 {
                                     <button class="btn @(u.Status == "active" ? "danger" : "ghost") sm" @onclick="() => _toggle = u">@(u.Status == "active" ? "Deactivate" : "Activate")</button>
@@ -83,6 +88,7 @@
     UserDto? _approve, _toggle;
     int _studentId;
     List<Credential> _creds = [];
+    [SupplyParameterFromQuery(Name = "reset")] int? ResetId { get; set; }
 
     List<UserDto> Shown => _items.Where(u =>
         (_filter switch { "all" => true, "pending" => u.Status == "pending", "disabled" => u.Status == "disabled", var r => u.Role == r }) &&
@@ -92,6 +98,12 @@
     {
         _items = await Api.GetAsync<List<UserDto>>("users");
         if (_filter == "pending" && !_items.Any(u => u.Status == "pending") && Loading) _filter = "all";
+        if (Loading && ResetId is int rid && _items.FirstOrDefault(u => u.Id == rid) is { } target)
+        {
+            // Opened from a "Password reset requested" notification: show that account.
+            _filter = "all";
+            _q = target.Email;
+        }
     }
 
     async Task OpenApprove(UserDto u)

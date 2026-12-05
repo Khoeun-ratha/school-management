@@ -13,12 +13,20 @@ public class UserDto
     public string Status { get; set; } = "";
     public DateTime? CreatedAt { get; set; }
     public List<string> Linked { get; set; } = [];
+    public bool MustChangePassword { get; set; }
+    public bool Locked { get; set; }
+    public bool ResetRequested { get; set; }
 }
 
 public class LoginResult
 {
     public string Token { get; set; } = "";
     public UserDto User { get; set; } = new();
+}
+
+public class PasswordChangeResult
+{
+    public int SignedOutDevices { get; set; }
 }
 
 public class MeDto : UserDto

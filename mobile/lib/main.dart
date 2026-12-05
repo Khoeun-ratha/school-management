@@ -14,6 +14,9 @@ Future<void> main() async {
   final store = AppStore(server: ServerConfig.initial.isEmpty ? null : ServerConfig.normalize(ServerConfig.initial));
   await store.loadSettings();
   store.checkServer();
+  // The server ended the session (expired, password changed on another device, account deactivated).
+  store.onSessionEnded = () => navigatorKey.currentState?.pushAndRemoveUntil(
+      fadeRoute(const LoginScreen(notice: 'Your session has ended. Please log in again.')), (_) => false);
   runApp(EduConnectApp(store: store));
 }
 

@@ -780,9 +780,8 @@ void showChangePassword(BuildContext context) {
         const SizedBox(height: 14),
         AppField(label: 'Current password', controller: cur, obscure: true, icon: Icons.lock_outline_rounded, validator: (v) => (v ?? '').length < 4 ? 'Enter your current password' : null),
         AppField(label: 'New password', controller: pw, obscure: true, icon: Icons.lock_reset_rounded, validator: (v) {
-          if ((v ?? '').length < 8) return 'At least 8 characters';
           if (v == cur.text) return 'Must be different from the current password';
-          return null;
+          return passwordRule(v);
         }),
         AppField(label: 'Confirm new password', obscure: true, icon: Icons.lock_reset_rounded, validator: (v) => v != pw.text ? 'Passwords do not match' : null),
         PrimaryButton('Update Password', onPressed: () {
@@ -793,7 +792,7 @@ void showChangePassword(BuildContext context) {
               if (!c.mounted) return;
               if (err != null) return snack(c, err, icon: Icons.error_outline_rounded, color: C.red);
               Navigator.pop(c);
-              if (context.mounted) snack(context, 'Password changed · use it next time you log in');
+              if (context.mounted) snack(context, 'Password changed · you were signed out on your other devices');
             });
             return;
           }

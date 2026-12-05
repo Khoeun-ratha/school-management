@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import json
+import math
 import os
 import secrets
 from typing import Literal
@@ -15,12 +16,19 @@ from typing import Literal
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from .db import (DEFAULT_DB, SECTIONS, SUBJECTS, check_password, connect, hash_password, init_db, now, one,
-                 rows, scalar, temp_password, today)
+from .db import (DEFAULT_DB, DUMMY_HASH, PASSWORD_MAX, SECTIONS, SUBJECTS, check_password, connect, hash_password,
+                 init_db, later, needs_rehash, now, one, password_problem, rows, scalar, temp_password, today,
+                 token_hash)
 
 # Key the C# web server uses to read every live event. Online (Vercel) it must be set as a secret
 # environment variable; the public development default only works locally.
 SERVICE_KEY = os.environ.get("EDU_SERVICE_KEY") or (None if os.environ.get("VERCEL") else "dev-service-key")
+
+# Sign-in rules.
+SESSION_DAYS = float(os.environ.get("EDU_SESSION_DAYS", "30"))  # a session ends after this many days without use
+LOCK_AFTER = int(os.environ.get("EDU_LOCK_AFTER", "5"))  # wrong passwords in a row before the account is locked
+LOCK_MINUTES = float(os.environ.get("EDU_LOCK_MINUTES", "15"))
+RESET_REQUEST_GAP = 15  # minutes between "forgot password" alerts to the office for the same account
 
 
 # ------------------------------------------------------------------ live feed --
@@ -127,16 +135,47 @@ def get_db(request: Request):
         con.close()
 
 
-def ctx(db=Depends(get_db), authorization: str | None = Header(None)) -> Ctx:
-    token = (authorization or "").removeprefix("Bearer ").strip()
-    u = one(db, "SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=?", token) if token else None
-    if not u or u["status"] != "active":
+def bearer(authorization: str | None) -> str:
+    return (authorization or "").removeprefix("Bearer ").strip()
+
+
+def session_user(db, token: str) -> dict | None:
+    """The active user signed in with `token`, or None. Keeps the session alive (sliding expiry)."""
+    if not token:
+        return None
+    u = one(db, "SELECT u.*, s.token AS session_key, s.expires_at AS session_expires, s.last_used_at AS session_used "
+                "FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=?", token_hash(token))
+    if not u:
+        return None
+    t = now()
+    if u["session_expires"] and u["session_expires"] <= t:
+        db.execute("DELETE FROM sessions WHERE token=?", (u["session_key"],))
+        return None
+    if u["status"] != "active":
+        return None
+    if not u["session_used"] or u["session_used"] < later(hours=-1):  # write at most once an hour
+        db.execute("UPDATE sessions SET last_used_at=?, expires_at=? WHERE token=?", (t, later(days=SESSION_DAYS), u["session_key"]))
+    return u
+
+
+# What a user with a one-time password may do before choosing their own password.
+MUST_CHANGE_ALLOWED = {("GET", "/me"), ("POST", "/me/password")}
+
+
+def ctx(request: Request, db=Depends(get_db), authorization: str | None = Header(None)) -> Ctx:
+    u = session_user(db, bearer(authorization))
+    if not u:
         raise HTTPException(401, "Not signed in")
+    route = getattr(request.scope.get("route"), "path", request.url.path)
+    if u["must_change"] and (request.method, route) not in MUST_CHANGE_ALLOWED:
+        raise HTTPException(403, "Choose a new password first: your current password is a one-time password from the school office")
     return Ctx(db, u)
 
 
 def public_user(u: dict) -> dict:
-    return {k: u[k] for k in ("id", "name", "email", "role", "phone", "login_id", "status")}
+    out = {k: u[k] for k in ("id", "name", "email", "role", "phone", "login_id", "status")}
+    out["must_change_password"] = bool(u.get("must_change"))
+    return out
 
 
 # ------------------------------------------------------------------- helpers --
@@ -288,14 +327,18 @@ def parse_date(s: str, field: str) -> dt.date:
 
 # ---------------------------------------------------------------- body models --
 class LoginIn(BaseModel):
-    login: str
-    password: str
+    login: str = Field(max_length=200)
+    password: str = Field(max_length=PASSWORD_MAX)
+
+
+class ForgotIn(BaseModel):
+    login: str = Field(max_length=200)
 
 
 class RegisterIn(BaseModel):
-    name: str = Field(min_length=2)
-    email: str
-    password: str = Field(min_length=6)
+    name: str = Field(min_length=2, max_length=120)
+    email: str = Field(max_length=200)
+    password: str = Field(max_length=PASSWORD_MAX)
     role: Literal["parent", "student"]
     phone: str | None = None
     student_no: str | None = None  # the student's ID (own ID for students, child's ID for parents)
@@ -307,8 +350,8 @@ class ProfileIn(BaseModel):
 
 
 class PasswordIn(BaseModel):
-    current: str
-    new: str = Field(min_length=6)
+    current: str = Field(max_length=PASSWORD_MAX)
+    new: str = Field(max_length=PASSWORD_MAX)
 
 
 class StudentIn(BaseModel):
@@ -458,23 +501,60 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
 
     @app.post("/auth/login")
     def login(body: LoginIn, db=Depends(get_db)):
-        u = one(db, "SELECT * FROM users WHERE email=? OR login_id=?", body.login.strip(), body.login.strip())
-        if not u:
-            raise HTTPException(401, "No account found for this email or ID")
-        if not check_password(body.password, u["password_hash"]):
-            raise HTTPException(401, "Incorrect password")
+        """Signs in with email or student ID. The same message is used for an unknown login and a wrong
+        password, and both take as long, so the answer doesn't reveal which accounts exist. After
+        LOCK_AFTER wrong passwords in a row the account is locked for LOCK_MINUTES."""
+        key = body.login.strip()
+        u = one(db, "SELECT * FROM users WHERE email=? OR login_id=?", key, key) if key else None
+        t = now()
+        if u and u["locked_until"] and u["locked_until"] > t:
+            mins = max(1, math.ceil((dt.datetime.fromisoformat(u["locked_until"]) - dt.datetime.fromisoformat(t)).total_seconds() / 60))
+            raise HTTPException(429, f"Too many wrong passwords. Try again in {mins} minute{'s' if mins != 1 else ''}, "
+                                     "or ask the school office to reset your password.")
+        ok = check_password(body.password, u["password_hash"] if u else DUMMY_HASH)
+        if not u or not ok:
+            if u:
+                db.execute("UPDATE users SET failed_logins=failed_logins+1 WHERE id=?", (u["id"],))
+                if scalar(db, "SELECT failed_logins FROM users WHERE id=?", u["id"]) >= LOCK_AFTER:
+                    db.execute("UPDATE users SET failed_logins=0, locked_until=? WHERE id=?", (later(minutes=LOCK_MINUTES), u["id"]))
+                    log(db, f"Login locked for {LOCK_MINUTES:g} min after {LOCK_AFTER} wrong passwords: {u['name']}", "lock")
+            raise HTTPException(401, "Incorrect email, ID or password")
         if u["status"] == "pending":
             raise HTTPException(403, "Your account is waiting for approval by the school office")
         if u["status"] != "active":
             raise HTTPException(403, "This account has been deactivated. Contact the school office.")
+        db.execute("UPDATE users SET failed_logins=0, locked_until=NULL WHERE id=?", (u["id"],))
+        if needs_rehash(u["password_hash"]):
+            db.execute("UPDATE users SET password_hash=? WHERE id=?", (hash_password(body.password), u["id"]))
+        db.execute("DELETE FROM sessions WHERE expires_at<?", (t,))  # tidy up ended sessions
         token = secrets.token_urlsafe(32)
-        db.execute("INSERT INTO sessions(token,user_id,created_at) VALUES(?,?,?)", (token, u["id"], now()))
-        return {"token": token, "user": public_user(u)}
+        expires = later(days=SESSION_DAYS)
+        db.execute("INSERT INTO sessions(token,user_id,created_at,expires_at,last_used_at) VALUES(?,?,?,?,?)",
+                   (token_hash(token), u["id"], t, expires, t))
+        return {"token": token, "expires_at": expires, "user": public_user(u)}
 
     @app.post("/auth/logout")
     def logout(authorization: str | None = Header(None), db=Depends(get_db)):
-        db.execute("DELETE FROM sessions WHERE token=?", ((authorization or "").removeprefix("Bearer ").strip(),))
+        token = bearer(authorization)
+        if token:
+            db.execute("DELETE FROM sessions WHERE token=?", (token_hash(token),))
         return {"ok": True}
+
+    @app.post("/auth/forgot")
+    def forgot(body: ForgotIn, db=Depends(get_db)):
+        """Forgot password: asks the school office to reset it. The answer is the same whether or not
+        the account exists. The office then uses Accounts → Reset password and hands over a one-time password."""
+        key = body.login.strip()
+        u = one(db, "SELECT * FROM users WHERE email=? OR login_id=?", key, key) if key else None
+        if u and u["status"] == "active" and (not u["reset_requested_at"] or u["reset_requested_at"] < later(minutes=-RESET_REQUEST_GAP)):
+            db.execute("UPDATE users SET reset_requested_at=? WHERE id=?", (now(), u["id"]))
+            for a in admins(db):
+                notify(db, a, "Password reset requested", f"{u['name']} ({u['role']}, {u['login_id'] or u['email']}) can't log in.",
+                       "key", f"/users?reset={u['id']}")
+            log(db, f"Password reset requested: {u['name']}", "key")
+            changed("users")
+        return {"ok": True, "message": "If this account exists, the school office has been asked to reset its password. "
+                                       "They will give you a one-time password."}
 
     @app.post("/auth/register")
     def register(body: RegisterIn, db=Depends(get_db)):
@@ -488,6 +568,8 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
             raise HTTPException(422, "Student ID not found. Check the ID on the school card.")
         if body.role == "student" and st["user_id"]:
             raise HTTPException(409, "This student already has an account")
+        if problem := password_problem(body.password, email, body.name.strip()):
+            raise HTTPException(422, problem)
         cur = db.execute("INSERT INTO users(email,login_id,password_hash,role,name,phone,status,created_at) VALUES(?,?,?,?,?,?, 'pending', ?)",
                          (email, None, hash_password(body.password), body.role, body.name.strip(), body.phone, now()))
         uid = cur.lastrowid
@@ -522,10 +604,19 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
 
     @app.post("/me/password")
     def change_password(body: PasswordIn, c: Ctx = Depends(ctx)):
+        """Changes the password and signs out every other device of this user."""
         if not check_password(body.current, c.user["password_hash"]):
             raise HTTPException(422, "Current password is incorrect")
-        c.db.execute("UPDATE users SET password_hash=? WHERE id=?", (hash_password(body.new), c.id))
-        return {"ok": True}
+        if body.new == body.current:
+            raise HTTPException(422, "Choose a password different from the current one")
+        if problem := password_problem(body.new, c.user["email"], c.user["login_id"], c.name):
+            raise HTTPException(422, problem)
+        c.db.execute("UPDATE users SET password_hash=?, must_change=0, reset_requested_at=NULL WHERE id=?", (hash_password(body.new), c.id))
+        others = scalar(c.db, "SELECT COUNT(*) FROM sessions WHERE user_id=? AND token<>?", c.id, c.user["session_key"])
+        c.db.execute("DELETE FROM sessions WHERE user_id=? AND token<>?", (c.id, c.user["session_key"]))
+        notify(c.db, c.id, "Password changed", "If this wasn't you, contact the school office right away.", "key", "/profile")
+        changed("users")
+        return {"ok": True, "signed_out_devices": others}
 
     # --------------------------------------------------------------- live --
     @app.get("/changes")
@@ -544,13 +635,12 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
                 if not SERVICE_KEY or not secrets.compare_digest(x_service_key, SERVICE_KEY):
                     raise HTTPException(401, "Wrong service key")
                 return None
-            token = (authorization or "").removeprefix("Bearer ").strip()
             con = connect(path)
             try:
-                u = one(con, "SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=?", token) if token else None
+                u = session_user(con, bearer(authorization))
             finally:
                 con.close()
-            if not u or u["status"] != "active":
+            if not u:
                 raise HTTPException(401, "Not signed in")
             return u["id"]
 
@@ -740,7 +830,7 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
             spw = temp_password()
             base = body.name.strip().lower().replace(" ", ".")
             semail = f"{base}.{n}@student.educonnect.edu"
-            suid = db.execute("INSERT INTO users(email,login_id,password_hash,role,name,status,created_at) VALUES(?,?,?,?,?, 'active', ?)",
+            suid = db.execute("INSERT INTO users(email,login_id,password_hash,role,name,status,created_at,must_change) VALUES(?,?,?,?,?, 'active', ?, 1)",
                               (semail, no, hash_password(spw), "student", body.name.strip(), now())).lastrowid
             sid = db.execute("INSERT INTO students(user_id,student_no,name,section,dob,gender,status,enrolled_at) VALUES(?,?,?,?,?,?, 'Active', ?)",
                              (suid, no, body.name.strip(), body.section, body.dob, body.gender, today().isoformat())).lastrowid
@@ -753,7 +843,7 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
                 puid = parent["id"]
             else:
                 ppw = temp_password()
-                puid = db.execute("INSERT INTO users(email,password_hash,role,name,phone,status,created_at) VALUES(?,?,?,?,?, 'active', ?)",
+                puid = db.execute("INSERT INTO users(email,password_hash,role,name,phone,status,created_at,must_change) VALUES(?,?,?,?,?, 'active', ?, 1)",
                                   (pemail, hash_password(ppw), "parent", (body.parent_name or "Parent").strip(), body.parent_phone, now())).lastrowid
                 creds.append(credentials("parent", pemail, ppw, (body.parent_name or "Parent").strip()))
             db.execute("INSERT INTO guardians(student_id,parent_id) VALUES(?,?)", (sid, puid))
@@ -815,7 +905,7 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
         if one(c.db, "SELECT id FROM users WHERE email=?", email):
             raise HTTPException(409, "This email is already registered")
         pw = temp_password()
-        uid = c.db.execute("INSERT INTO users(email,password_hash,role,name,phone,status,created_at) VALUES(?,?,?,?,?, 'active', ?)",
+        uid = c.db.execute("INSERT INTO users(email,password_hash,role,name,phone,status,created_at,must_change) VALUES(?,?,?,?,?, 'active', ?, 1)",
                            (email, hash_password(pw), "teacher", body.name.strip(), body.phone, now())).lastrowid
         tid = c.db.execute("INSERT INTO teachers(user_id,name,email,phone,subject,status) VALUES(?,?,?,?,?, 'Active')",
                            (uid, body.name.strip(), email, body.phone, body.subject)).lastrowid
@@ -849,7 +939,9 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
                 linked = [x["name"] for x in rows(c.db, "SELECT name FROM students WHERE user_id=?", u["id"])]
             elif u["role"] == "parent":
                 linked = [x["name"] for x in rows(c.db, "SELECT s.name FROM guardians g JOIN students s ON s.id=g.student_id WHERE g.parent_id=?", u["id"])]
-            out.append({**public_user(u), "created_at": u["created_at"], "linked": linked})
+            out.append({**public_user(u), "created_at": u["created_at"], "linked": linked,
+                        "locked": bool(u["locked_until"] and u["locked_until"] > now()),
+                        "reset_requested": bool(u["reset_requested_at"])})
         return out
 
     @app.post("/users/{uid}/approve")
@@ -882,7 +974,7 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
         u = one(c.db, "SELECT * FROM users WHERE id=?", uid)
         if not u:
             raise HTTPException(404, "User not found")
-        c.db.execute("UPDATE users SET status=? WHERE id=?", ("active" if body.active else "disabled", uid))
+        c.db.execute("UPDATE users SET status=?, failed_logins=0, locked_until=NULL WHERE id=?", ("active" if body.active else "disabled", uid))
         if not body.active:
             c.db.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
         log(c.db, f"Account {'activated' if body.active else 'deactivated'}: {u['name']}", "user")
@@ -896,9 +988,11 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
         if not u:
             raise HTTPException(404, "User not found")
         pw = temp_password()
-        c.db.execute("UPDATE users SET password_hash=? WHERE id=?", (hash_password(pw), uid))
+        c.db.execute("UPDATE users SET password_hash=?, must_change=1, failed_logins=0, locked_until=NULL, reset_requested_at=NULL WHERE id=?",
+                     (hash_password(pw), uid))
         c.db.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
         log(c.db, f"Password reset for {u['name']}", "key")
+        changed("users")
         return credentials(u["role"], u["login_id"] or u["email"], pw, u["name"])
 
     # ------------------------------------------------------------- classes --
