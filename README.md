@@ -44,21 +44,109 @@ powershell -ExecutionPolicy Bypass -File .\start.ps1
 
 Check the server: `http://localhost:8000/health` → `"database": "mysql"`.
 
-## Phone app
+## Commands: run backend, frontend and mobile yourself
 
-The app connects to the school PC over the Wi-Fi (`ServerConfig.school` in `mobile/lib/config.dart`,
-now `http://192.168.1.16:8000`). Build and install:
+`start.ps1` does all of this for you. To run each part in its own terminal, use these commands
+(PowerShell, from the project folder `D:\owner\school-management`). Start MySQL first (XAMPP / MySQL service).
 
-```bash
-cd mobile && flutter build apk --release && adb install -r build/app/outputs/flutter-apk/app-release.apk
+### 0. First time only
+
+```powershell
+# Backend (Python API)
+cd api
+python -m venv .venv
+.\.venv\Scripts\pip install -r requirements-dev.txt
+# MySQL login + service key in api\.env (or run .\start.ps1 once and answer the questions)
+@"
+DATABASE_URL=mysql://root:YOUR_PASSWORD@127.0.0.1:3306/school_management
+EDU_SERVICE_KEY=$(-join ((48..57) + (97..122) | Get-Random -Count 40 | ForEach-Object { [char]$_ }))
+EDU_TZ=Asia/Phnom_Penh
+"@ | Set-Content .env -Encoding utf8
+cd ..
+
+# Frontend (C# website)
+cd web
+dotnet restore
+cd ..
+
+# Mobile (Flutter app)
+cd mobile
+flutter pub get
+cd ..
 ```
 
-- The phone must be on the same Wi-Fi as the school PC, and the PC must be running `start.ps1`.
-- If the PC's address changes, tap the server badge on the login screen and type the new one
+Special characters in the MySQL password (`@ : / # %`) must be URL-encoded in `DATABASE_URL`, e.g. `@` → `%40`.
+
+### 1. Backend: API (terminal 1)
+
+```powershell
+cd api
+.\.venv\Scripts\python -m uvicorn app.main:create_app --factory --host 0.0.0.0 --port 8000
+```
+
+- Creates the tables (and demo data if empty) in `school_management` on the first start.
+- Check: http://localhost:8000/health → `"database": "mysql"` · API docs: http://localhost:8000/docs
+- `--host 0.0.0.0` lets phones on the Wi-Fi connect. Use `--host 127.0.0.1` to allow this PC only.
+- While coding, add `--reload` to restart automatically when a `.py` file changes.
+
+### 2. Frontend: website (terminal 2)
+
+```powershell
+cd web
+$env:Api__ServiceKeys__local = ((Get-Content ..\api\.env | Where-Object { $_ -like 'EDU_SERVICE_KEY=*' }) -split '=', 2)[1]
+$env:Auth__ShowDemoAccounts = 'false'     # 'true' shows the demo accounts on the login page
+dotnet run --urls http://0.0.0.0:5080
+```
+
+- Open http://localhost:5080 (other computers on the Wi-Fi: `http://<this PC's address>:5080`).
+- Check: http://localhost:5080/healthz → `"live": true` means it gets live updates from the API.
+- While coding: `dotnet watch run --urls http://0.0.0.0:5080` reloads on every change.
+
+### 3. Mobile: phone app (terminal 3)
+
+The app connects to the school PC over Wi-Fi: `ServerConfig.school` in `mobile/lib/config.dart`
+(now `http://192.168.1.16:8000`; find this PC's address with `ipconfig`, "IPv4 Address" of the Wi-Fi adapter).
+
+```powershell
+cd mobile
+flutter devices                                   # the phone (USB debugging on) or an emulator must be listed
+
+# Run on the phone while developing (hot reload with r, restart with R)
+flutter run
+
+# Use another server address without editing config.dart
+flutter run --dart-define=EDU_SERVER=http://192.168.1.20:8000
+
+# Developer build: "This PC (USB)", offline demo data and the demo accounts
+adb reverse tcp:8000 tcp:8000
+flutter run --dart-define=EDU_DEV=true
+
+# Install the release app on the phone
+flutter build apk --release
+adb install -r build\app\outputs\flutter-apk\app-release.apk
+```
+
+- The phone must be on the same Wi-Fi as this PC, and the API (step 1) must be running.
+- Phones can't connect until Windows Firewall allows ports 8000 and 5080 (once, PowerShell as Administrator):
+  `New-NetFirewallRule -DisplayName 'EduConnect' -Direction Inbound -Protocol TCP -LocalPort 8000,5080 -Action Allow -Profile Private`
+- If this PC's address changes, tap the server badge on the app's login screen and type the new one
   (e.g. `192.168.1.20:8000`), or give the PC a fixed address in the router. The app remembers it.
 - Users stay signed in (the session is kept in the phone's secure storage) until they log out.
-- Developer build with "This PC (USB)", offline demo data and the demo accounts:
-  `adb reverse tcp:8000 tcp:8000` then `flutter run --dart-define=EDU_DEV=true`.
+
+### 4. Tests
+
+```powershell
+cd api;    .\.venv\Scripts\python -m pytest -q; cd ..    # API tests (SQLite, no MySQL needed)
+cd mobile; flutter test; cd ..                           # app tests (server tests run when the API is up)
+cd web;    dotnet build; cd ..                           # website compiles
+```
+
+API tests on MySQL: `$env:EDU_TEST_MYSQL = 'mysql://root:YOUR_PASSWORD@127.0.0.1:3306/educonnect_test'` first
+(a separate database, emptied by every test; never use `school_management` here).
+
+### Stop
+
+Press `Ctrl+C` in each terminal (or close the windows `start.ps1` opened).
 
 ## Login accounts
 
@@ -97,11 +185,3 @@ Passwords are stored hashed (PBKDF2). Accounts created in the portal get a one-t
 | Student | Today's classes, homework turn-in, grades/report card, attendance history, messages |
 | Parent | Child dashboard (switch between children) · attendance · homework status · report card · pay fees and get a receipt · request/cancel leave · messages |
 | Everyone | Request an account (approved by the office) · notifications with live pop-ups · profile and password change |
-
-## Tests
-
-```bash
-cd api && .venv/Scripts/python -m pytest -q     # API process tests on SQLite
-# on MySQL: set EDU_TEST_MYSQL=mysql://user:password@127.0.0.1:3306/educonnect_test (emptied by every test)
-cd mobile && flutter test                        # mobile app tests (server tests run when the API is up)
-```
