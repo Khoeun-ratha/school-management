@@ -823,44 +823,41 @@ class _ServerSheetState extends State<ServerSheet> {
   @override
   Widget build(BuildContext context) {
     final current = AppStore.of(context).server;
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('School server', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-        const SizedBox(height: 4),
-        const Text('The EduConnect server on the school PC. The phone must be on the same Wi-Fi.', style: TextStyle(fontSize: 12, color: C.muted)),
-        const SizedBox(height: 12),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          for (final e in ServerConfig.presets.entries)
-            ChoiceChip(
-              label: Text(e.key),
-              selected: _url.text == e.value,
-              onSelected: (_) => setState(() {
-                _url.text = e.value;
-                _result = null;
-              }),
-            ),
-        ]),
-        const SizedBox(height: 12),
-        AppField(label: 'Server address', controller: _url, hint: 'https://api.yourschool.com', icon: Icons.dns_rounded, keyboard: TextInputType.url, onChanged: (_) => setState(() => _result = null)),
-        if (_result != null)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Row(children: [
-              Icon(_result!.ok ? Icons.check_circle_rounded : Icons.error_rounded, size: 18, color: _result!.ok ? C.green : C.red),
-              const SizedBox(width: 8),
-              Expanded(child: Text(_result!.text, style: TextStyle(fontSize: 12, color: _result!.ok ? C.green : C.red))),
-            ]),
+    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Text('School server', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+      const SizedBox(height: 4),
+      const Text('The EduConnect server on the school PC. The phone must be on the same Wi-Fi.', style: TextStyle(fontSize: 12, color: C.muted)),
+      const SizedBox(height: 12),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        for (final e in ServerConfig.presets.entries)
+          ChoiceChip(
+            label: Text(e.key),
+            selected: _url.text == e.value,
+            onSelected: (_) => setState(() {
+              _url.text = e.value;
+              _result = null;
+            }),
           ),
-        Row(children: [
-          Expanded(child: PrimaryButton('Test connection', icon: Icons.network_check_rounded, outlined: true, loading: _testing, onPressed: _test)),
-          const SizedBox(width: 10),
-          Expanded(child: PrimaryButton('Use this server', icon: Icons.cloud_done_rounded, onPressed: () => _use(_url.text))),
-        ]),
-        const SizedBox(height: 10),
-        if (ServerConfig.devTools)
-        PrimaryButton(current == null ? 'Using offline demo data' : 'Use offline demo data', icon: Icons.cloud_off_rounded, outlined: true, color: C.amber, onPressed: current == null ? null : () => _use(null)),
       ]),
-    );
+      const SizedBox(height: 12),
+      AppField(label: 'Server address', controller: _url, hint: 'https://api.yourschool.com', icon: Icons.dns_rounded, keyboard: TextInputType.url, onChanged: (_) => setState(() => _result = null)),
+      if (_result != null)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Row(children: [
+            Icon(_result!.ok ? Icons.check_circle_rounded : Icons.error_rounded, size: 18, color: _result!.ok ? C.green : C.red),
+            const SizedBox(width: 8),
+            Expanded(child: Text(_result!.text, style: TextStyle(fontSize: 12, color: _result!.ok ? C.green : C.red))),
+          ]),
+        ),
+      Row(children: [
+        Expanded(child: PrimaryButton('Test connection', icon: Icons.network_check_rounded, outlined: true, loading: _testing, onPressed: _test)),
+        const SizedBox(width: 10),
+        Expanded(child: PrimaryButton('Use this server', icon: Icons.cloud_done_rounded, onPressed: () => _use(_url.text))),
+      ]),
+      const SizedBox(height: 10),
+      if (ServerConfig.devTools)
+      PrimaryButton(current == null ? 'Using offline demo data' : 'Use offline demo data', icon: Icons.cloud_off_rounded, outlined: true, color: C.amber, onPressed: current == null ? null : () => _use(null)),
+    ]);
   }
 }

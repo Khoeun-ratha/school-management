@@ -156,6 +156,15 @@ class _LeaveCard extends StatelessWidget {
   }
 }
 
+/// School days (Monday to Friday) from [a] to [b], both included.
+int schoolDays(DateTime a, DateTime b) {
+  var n = 0;
+  for (var d = DateTime(a.year, a.month, a.day); !d.isAfter(b); d = DateTime(d.year, d.month, d.day + 1)) {
+    if (d.weekday <= DateTime.friday) n++;
+  }
+  return n;
+}
+
 class LeaveFormScreen extends StatefulWidget {
   const LeaveFormScreen(this.sid, {super.key});
   final String sid;
@@ -175,7 +184,7 @@ class _LeaveFormScreenState extends State<LeaveFormScreen> {
   Widget build(BuildContext context) {
     final s = AppStore.of(context);
     final st = s.student(widget.sid)!;
-    final days = _to.difference(_from).inDays + 1;
+    final days = schoolDays(_from, _to);
     return Scaffold(
       appBar: const Header('New Leave Request'),
       body: Form(
@@ -230,7 +239,7 @@ class _LeaveFormScreenState extends State<LeaveFormScreen> {
               ),
             ),
           ]),
-          Text('$days day${days > 1 ? 's' : ''} of school', style: const TextStyle(fontSize: 12, color: C.primary2, fontWeight: FontWeight.w600)),
+          Text(days == 0 ? 'No school on ${_from == _to ? 'this day' : 'these days'} (weekend)' : '$days day${days > 1 ? 's' : ''} of school', style: const TextStyle(fontSize: 12, color: C.primary2, fontWeight: FontWeight.w600)),
           const SizedBox(height: 14),
           AppField(label: 'Reason', controller: _reason, hint: 'Tell the teacher why ${st.name.split(' ').first} will be absent...', maxLines: 4, validator: (v) => (v ?? '').trim().length < 5 ? 'Please give a short reason' : null),
           AppCard(

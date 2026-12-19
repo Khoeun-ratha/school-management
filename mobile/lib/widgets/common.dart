@@ -390,7 +390,7 @@ class AppField extends StatelessWidget {
             readOnly: readOnly,
             onTap: onTap,
             style: const TextStyle(fontSize: 14),
-            decoration: InputDecoration(hintText: hint, prefixIcon: icon == null ? null : Icon(icon, size: 20), suffixIcon: suffix),
+            decoration: InputDecoration(hintText: hint, prefixIcon: icon == null ? null : Icon(icon, size: 20), suffixIcon: suffix, suffixIconConstraints: readOnly ? const BoxConstraints(minWidth: 38, minHeight: 48) : null),
           ),
         ]),
       );
@@ -631,7 +631,7 @@ Future<T?> showAppSheet<T>(BuildContext context, Widget Function(BuildContext) b
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
       builder: (c) => Padding(
         padding: EdgeInsets.fromLTRB(18, 0, 18, 18 + MediaQuery.of(c).viewInsets.bottom),
-        child: builder(c),
+        child: SingleChildScrollView(child: builder(c)), // stays reachable above the keyboard on small phones
       ),
     );
 

@@ -66,16 +66,22 @@
     List<ContactDto> _contacts = [];
     string _text = "", _q = "";
     bool _new, _scroll;
+    int? _shown;
 
     protected override bool ReloadOn(string topic) => topic is "messages" or "notifications";
 
     protected override async Task OnParametersSetAsync()
     {
-        if (!Loading) await ReloadAsync();
+        if (Loading || UserId == _shown) return;
+        _shown = UserId;
+        _text = ""; // a message being typed is for the previous person
+        _conv = null;
+        await ReloadAsync();
     }
 
     protected override async Task LoadAsync()
     {
+        _shown = UserId;
         var count = _conv?.Messages.Count ?? -1;
         _conv = UserId == null ? null : await Api.GetAsync<ConversationDto>($"messages/{UserId}");
         _threads = await Api.GetAsync<List<ThreadDto>>("messages");
@@ -94,8 +100,7 @@
     async Task OpenNew()
     {
         _q = "";
-        _contacts = await Api.GetAsync<List<ContactDto>>("contacts");
-        _new = true;
+        if (await Run(async () => _contacts = await Api.GetAsync<List<ContactDto>>("contacts"))) _new = true;
     }
 
     async Task Send()

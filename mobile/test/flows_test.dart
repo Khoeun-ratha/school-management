@@ -3,6 +3,7 @@ import 'package:educonnect/data/models.dart';
 import 'package:educonnect/data/store.dart';
 import 'package:educonnect/main.dart';
 import 'package:educonnect/screens/admin.dart';
+import 'package:educonnect/screens/auth.dart';
 import 'package:educonnect/screens/common.dart';
 import 'package:educonnect/screens/leave.dart';
 import 'package:educonnect/screens/parent.dart';
@@ -60,6 +61,28 @@ void main() {
     expect(s.role, isNull);
     expect(find.text('Sign in to continue to EduConnect.'), findsOneWidget);
     s.dispose();
+  });
+
+  testWidgets('Sheets: buttons can be tapped while the keyboard is open on a small phone', (t) async {
+    t.view.physicalSize = const Size(720, 1612);
+    t.view.devicePixelRatio = 2;
+    final s = AppStore();
+    final nav = GlobalKey<NavigatorState>();
+    await showPage(t, s, const Scaffold(), navKey: nav);
+    showAppSheet(nav.currentContext!, (_) => const ServerSheet());
+    await wait(t);
+    t.view.viewInsets = const FakeViewPadding(bottom: 656);
+    addTearDown(t.view.resetViewInsets);
+    await wait(t);
+    expect(find.text('Test connection').hitTestable(), findsOneWidget);
+    expect(find.text('Use this server').hitTestable(), findsOneWidget);
+    s.dispose();
+  });
+
+  test('Leave: weekends are not school days', () {
+    expect(schoolDays(DateTime(2026, 12, 19), DateTime(2026, 12, 20)), 0); // Sat–Sun
+    expect(schoolDays(DateTime(2026, 12, 18), DateTime(2026, 12, 21)), 2); // Fri–Mon
+    expect(schoolDays(DateTime(2026, 12, 21), DateTime(2026, 12, 21)), 1);
   });
 
   testWidgets('Forgot password -> OTP -> reset -> back to login', (t) async {

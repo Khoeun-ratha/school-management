@@ -65,7 +65,7 @@
         <label class="field"><span>Fee name</span><input @bind="_title" placeholder="e.g. Field Trip" /></label>
         <div class="row2">
             <label class="field"><span>Amount ($)</span><input type="number" min="1" step="0.01" @bind="_amount" /></label>
-            <label class="field"><span>Due date</span><input type="date" @bind="_due" /></label>
+            <label class="field"><span>Due date</span><input type="date" min="@Fmt.Today.ToString("yyyy-MM-dd")" @bind="_due" /></label>
         </div>
         <div class="field">
             <span>Bill to</span>
@@ -128,7 +128,13 @@
         var fees = _pay.ToList();
         FeeDto? last = null;
         var ok = await Run(async () => { foreach (var f in fees) last = await Api.PostAsync<FeeDto>($"fees/{f.Id}/pay", new { Method = _method }); });
-        if (!ok) return;
+        if (!ok)
+        {
+            // Some may have gone through (or were paid elsewhere): keep only what is still unpaid.
+            await ReloadAsync();
+            _pay = _fees.Where(f => f.Status != "paid" && fees.Any(x => x.Id == f.Id)).ToList();
+            return;
+        }
         _pay = [];
         Ui.Show(fees.Count == 1 ? $"Payment received · receipt {last!.ReceiptNo}" : $"{fees.Count} fees paid", link: fees.Count == 1 ? $"/fees/{last!.Id}/receipt" : null);
         if (Me.IsParent && fees.Count == 1) Nav.NavigateTo($"fees/{last!.Id}/receipt");
@@ -138,8 +144,11 @@
 
     async Task OpenIssue()
     {
-        _sections = (await Api.GetAsync<SectionsDto>("sections")).All;
-        _students = await Api.GetAsync<List<StudentListItem>>("students");
+        if (!await Run(async () =>
+        {
+            _sections = (await Api.GetAsync<SectionsDto>("sections")).All;
+            _students = await Api.GetAsync<List<StudentListItem>>("students");
+        })) return;
         _section = _sections.FirstOrDefault() ?? "";
         _title = "";
         _studentId = 0;

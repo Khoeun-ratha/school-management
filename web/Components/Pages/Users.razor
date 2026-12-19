@@ -30,7 +30,7 @@
                             else if (u.MustChangePassword && u.Status == "active") { <span class="muted small" title="Has not replaced the one-time password yet">one-time password</span> }
                         </td>
                         <td class="right nowrap">
-                            @if (u.Status == "pending")
+                            @if (NeedsReview(u))
                             {
                                 <button class="btn sm success" @onclick="() => OpenApprove(u)"><Icon Name="how_to_reg" />Review</button>
                             }
@@ -67,7 +67,7 @@
         }
     </ChildContent>
     <Footer>
-        <button class="btn danger" @onclick="Reject">Reject</button>
+        @if (_approve?.Status == "pending") { <button class="btn danger" disabled="@Busy" @onclick="Reject">Reject</button> }
         <button class="btn success" disabled="@(_studentId == 0 || Busy)" @onclick="Approve">Approve</button>
     </Footer>
 </Modal>
@@ -94,21 +94,29 @@
         (_filter switch { "all" => true, "pending" => u.Status == "pending", "disabled" => u.Status == "disabled", var r => u.Role == r }) &&
         (_q == "" || u.Name.Contains(_q, StringComparison.OrdinalIgnoreCase) || u.Email.Contains(_q, StringComparison.OrdinalIgnoreCase))).ToList();
 
+    bool _openReset = true;
+
+    protected override object? PageKey => ResetId;
+    protected override void OnPageKeyChanged() => _openReset = true;
     protected override async Task LoadAsync()
     {
         _items = await Api.GetAsync<List<UserDto>>("users");
         if (_filter == "pending" && !_items.Any(u => u.Status == "pending") && Loading) _filter = "all";
-        if (Loading && ResetId is int rid && _items.FirstOrDefault(u => u.Id == rid) is { } target)
+        if (_openReset && ResetId is int rid && _items.FirstOrDefault(u => u.Id == rid) is { } target)
         {
             // Opened from a "Password reset requested" notification: show that account.
             _filter = "all";
             _q = target.Email;
         }
+        _openReset = false;
     }
+
+    /// <summary>New requests, and rejected ones (never linked to a student): they need a student before they can be used.</summary>
+    static bool NeedsReview(UserDto u) => u.Status == "pending" || (u.Status == "disabled" && (u.Role is "parent" or "student") && u.Linked.Count == 0);
 
     async Task OpenApprove(UserDto u)
     {
-        _students = await Api.GetAsync<List<StudentListItem>>("students");
+        if (!await Run(async () => _students = await Api.GetAsync<List<StudentListItem>>("students"))) return;
         if (u.Role == "student") _students = _students.Where(s => s.LoginEmail == null).ToList();
         _studentId = 0;
         _approve = u;

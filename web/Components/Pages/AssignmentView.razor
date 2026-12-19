@@ -2,7 +2,7 @@
 @attribute [Authorize(Roles = "teacher,admin")]
 
 <div class="page">
-    <a class="muted small" href="assignments"><Icon Name="arrow_back" /> Assignments</a>
+    @if (Me.IsTeacher) { <a class="muted small" href="assignments"><Icon Name="arrow_back" /> Assignments</a> }
     @if (LoadError != null) { <div class="alert error mt">@LoadError</div> }
     @if (A != null)
     {
@@ -29,8 +29,8 @@
                             <td class="small" style="max-width:320px">@s?.Text</td>
                             <td>@if (s?.Score != null) { <b>@s.Score/@A.MaxScore</b> <div class="muted small">@s.Feedback</div> }</td>
                             <td class="right">
-                                @if (s != null) { <button class="btn sm @(s.Score == null ? "" : "ghost")" @onclick="() => OpenGrade(r)">@(s.Score == null ? "Grade" : "Regrade")</button> }
-                                else { <a class="btn ghost sm" href="students/@r.StudentId">Profile</a> }
+                                @if (s != null && Me.IsTeacher) { <button class="btn sm @(s.Score == null ? "" : "ghost")" @onclick="() => OpenGrade(r)">@(s.Score == null ? "Grade" : "Regrade")</button> }
+                                else if (s == null) { <a class="btn ghost sm" href="students/@r.StudentId">Profile</a> }
                             </td>
                         </tr>
                     }
@@ -60,6 +60,8 @@
     int _score;
     string _feedback = "";
 
+    protected override object? PageKey => Id;
+    protected override void OnPageKeyChanged() { A = null; _grading = null; }
     protected override async Task LoadAsync() => A = await Api.GetAsync<AssignmentDto>($"assignments/{Id}");
 
     void OpenGrade(RosterRow r)

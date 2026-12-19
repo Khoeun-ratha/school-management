@@ -100,7 +100,8 @@ class AppStore extends ChangeNotifier {
   final parents = <Parent>[];
   final classes = <SchoolClass>[];
   final attendance = <String, Map<String, Map<String, Att>>>{}; // date -> class -> student -> Att
-  final grades = <String, Map<String, List<int>>>{}; // student -> subject -> [term1, mid, term2]
+  final grades = <String, Map<String, List<num?>>>{}; // student -> subject -> [term1, mid, term2]; null = not entered
+  final _gradeEdits = <(String, String, int), num>{}; // typed by the teacher, not published yet
   final assignments = <Assignment>[];
   final fees = <Fee>[];
   final events = <SchoolEvent>[];
@@ -414,11 +415,20 @@ class AppStore extends ChangeNotifier {
     }).toList();
   }
 
+  /// Average of the scores entered so far (the same rule as the server), or null when there are none.
+  static double? average(List<num?> scores) {
+    final v = scores.whereType<num>().toList();
+    return v.isEmpty ? null : v.reduce((a, b) => a + b) / v.length;
+  }
+
+  /// Average over all subjects that have scores, or null.
+  double? overall(String sid) => average([for (final x in (grades[sid] ?? const {}).values) average(x)]);
+
   double gpa(String sid) {
     if (online) return statGpa[sid] ?? 0;
     final g = grades[sid];
     if (g == null || g.isEmpty) return 0;
-    final avg = g.values.map((x) => x[2]).reduce((a, b) => a + b) / g.length;
+    final avg = overall(sid) ?? 0;
     return (avg / 25 * 100).round() / 100;
   }
 
@@ -567,7 +577,7 @@ class AppStore extends ChangeNotifier {
     } else {
       parents.add(Parent(id: s.guardianId, name: (guardianName?.isNotEmpty ?? false) ? guardianName! : 'Guardian of ${s.name.split(' ').first}', relation: 'Guardian', childIds: [s.id], phone: guardianPhone ?? ''));
       students.add(s);
-      grades[s.id] = {for (final sub in subjects) sub: [0, 0, 0]};
+      grades[s.id] = {for (final sub in subjects) sub: [null, null, null]};
       fees.add(Fee(id: _id('f'), studentId: s.id, title: 'Admission Fee', amount: 500, due: DateTime.now().add(const Duration(days: 7)), status: FeeStatus.due));
       _log(Icons.person_add_rounded, C.purple, 'New Student Enrolled', '${s.name} joined Grade ${s.section}');
       _notify('teacher', Icons.person_add_rounded, C.purple, 'New student in ${s.section}', '${s.name} has joined the class');
@@ -634,24 +644,26 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  void updateGrade(String sid, String subject, int idx, int val) {
+  void updateGrade(String sid, String subject, int idx, num val) {
     grades[sid]![subject]![idx] = val;
+    if (online) _gradeEdits[(sid, subject, idx)] = val;
     notifyListeners();
   }
 
   void publishGrades(String cid) {
     final c = cls(cid);
     _call((r) async {
-      int? v(int x) => x == 0 ? null : x;
       await r.put('gradebook', {
         'section': c.section,
         'subject': c.subject,
         'rows': [
           for (final st in classStudents(cid))
             if (_apiId[st.id] != null && grades[st.id]?[c.subject] != null)
-              {'student_id': _apiId[st.id], 'term1': v(grades[st.id]![c.subject]![0]), 'mid': v(grades[st.id]![c.subject]![1]), 'term2': v(grades[st.id]![c.subject]![2])},
+              {'student_id': _apiId[st.id], 'term1': grades[st.id]![c.subject]![0], 'mid': grades[st.id]![c.subject]![1], 'term2': grades[st.id]![c.subject]![2]},
         ],
       });
+      final sent = {for (final st in classStudents(cid)) st.id};
+      _gradeEdits.removeWhere((k, _) => k.$2 == c.subject && sent.contains(k.$1)); // the server has them now
       await r.post('gradebook/publish', {'section': c.section, 'subject': c.subject});
     });
     for (final s in classStudents(cid)) {
@@ -1388,6 +1400,7 @@ class AppStore extends ChangeNotifier {
     _syncTimer?.cancel();
     _debounce?.cancel();
     _clearData();
+    _gradeEdits.clear();
     AppStore.subjects = List.of(_demoSubjects);
     AppStore.sections = List.of(_demoSections);
     adminName = 'Principal Smith';
@@ -1518,13 +1531,15 @@ class AppStore extends ChangeNotifier {
     }
 
     for (final s in students) {
-      grades[s.id] = {for (final sub in AppStore.subjects) sub: [0, 0, 0]};
+      grades[s.id] = {for (final sub in AppStore.subjects) sub: [null, null, null]};
     }
     for (final g in list('grades')) {
       final sid = sLocal(g['student_id']);
       if (sid == null) continue;
-      grades[sid]![g['subject'] as String] = [_int(g['term1']), _int(g['mid']), _int(g['term2'])];
+      grades[sid]![g['subject'] as String] = [g['term1'] as num?, g['mid'] as num?, g['term2'] as num?];
     }
+    // Keep the scores a teacher is still entering when something else in the school changes.
+    _gradeEdits.forEach((k, v) => grades[k.$1]?[k.$2]?[k.$3] = v);
     for (final st in list('stats')) {
       final sid = sLocal(st['student_id']);
       if (sid == null) continue;

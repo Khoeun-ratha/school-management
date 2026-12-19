@@ -44,10 +44,10 @@ class AdminDashboard extends StatelessWidget {
             crossAxisSpacing: 10,
             childAspectRatio: 1.35,
             children: [
-              StatCard(icon: Icons.school_rounded, color: C.primary2, label: 'Students', value: '${s.students.length}', trend: '+5%', onTap: () => shell?.select('users')),
+              StatCard(icon: Icons.school_rounded, color: C.primary2, label: 'Students', value: '${s.students.length}', onTap: () => shell?.select('users')),
               StatCard(icon: Icons.person_rounded, color: C.amber, label: 'Teachers', value: '${s.teachers.length}', onTap: () => push(context, const UsersScreen(initialTab: 1))),
               StatCard(icon: Icons.class_rounded, color: C.purple, label: 'Classes', value: '${s.classes.length}', onTap: () => shell?.select('schedule')),
-              StatCard(icon: Icons.fact_check_rounded, color: C.green, label: today == null ? 'Attendance (avg)' : 'Attendance today', value: '${today ?? s.attendanceAvg()}%', trend: '+1.2%', onTap: () => push(context, const ReportsScreen())),
+              StatCard(icon: Icons.fact_check_rounded, color: C.green, label: today == null ? 'Attendance (avg)' : 'Attendance today', value: '${today ?? s.attendanceAvg()}%', onTap: () => push(context, const ReportsScreen())),
             ],
           ),
           const SectionTitle('Quick Actions'),
@@ -505,17 +505,19 @@ class AcademicSummary extends StatelessWidget {
           child: Column(children: [
             Row(children: [
               Expanded(child: Text(e.key, style: const TextStyle(fontWeight: FontWeight.w700))),
-              Text('${e.value[2]}%', style: TextStyle(fontWeight: FontWeight.w800, color: gradeColor(e.value[2]))),
+              Text(scoreText(AppStore.average(e.value), suffix: '%'), style: TextStyle(fontWeight: FontWeight.w800, color: gradeColor(AppStore.average(e.value)))),
               const SizedBox(width: 8),
-              Pill(letter(e.value[2]), gradeColor(e.value[2])),
+              Pill(letter(AppStore.average(e.value)), gradeColor(AppStore.average(e.value))),
             ]),
             const SizedBox(height: 10),
-            Bar(e.value[2] / 100, color: gradeColor(e.value[2])),
+            Bar((AppStore.average(e.value) ?? 0) / 100, color: gradeColor(AppStore.average(e.value))),
             const SizedBox(height: 8),
             Row(children: [
-              Text('Term 1: ${e.value[0]}%', style: const TextStyle(fontSize: 11, color: C.muted)),
+              Text('Term 1: ${scoreText(e.value[0], suffix: '%')}', style: const TextStyle(fontSize: 11, color: C.muted)),
               const SizedBox(width: 14),
-              Text('Mid-term: ${e.value[1]}%', style: const TextStyle(fontSize: 11, color: C.muted)),
+              Text('Mid-term: ${scoreText(e.value[1], suffix: '%')}', style: const TextStyle(fontSize: 11, color: C.muted)),
+              const SizedBox(width: 14),
+              Text('Term 2: ${scoreText(e.value[2], suffix: '%')}', style: const TextStyle(fontSize: 11, color: C.muted)),
             ]),
           ]),
         ),
@@ -523,8 +525,22 @@ class AcademicSummary extends StatelessWidget {
   }
 }
 
-Color gradeColor(int v) => v >= 85 ? C.green : (v >= 70 ? C.primary2 : (v >= 55 ? C.amber : C.red));
-String letter(int v) => v >= 90 ? 'A+' : v >= 85 ? 'A' : v >= 80 ? 'B+' : v >= 70 ? 'B' : v >= 60 ? 'C' : v >= 50 ? 'D' : 'F';
+Color gradeColor(num? v) => v == null ? C.dim : v >= 85 ? C.green : (v >= 70 ? C.primary2 : (v >= 55 ? C.amber : C.red));
+/// Same scale as the server and the website. "–" when no score has been entered.
+String letter(num? v) {
+  if (v == null) return '–';
+  for (final (cut, l) in const [(93, 'A'), (90, 'A-'), (87, 'B+'), (83, 'B'), (80, 'B-'), (77, 'C+'), (73, 'C'), (70, 'C-'), (65, 'D')]) {
+    if (v >= cut) return l;
+  }
+  return 'F';
+}
+
+/// 72 → "72", 72.5 → "72.5", not entered → "–".
+String scoreText(num? v, {String suffix = ''}) {
+  if (v == null) return '–';
+  final t = v.toStringAsFixed(1);
+  return '${t.endsWith('.0') ? t.substring(0, t.length - 2) : t}$suffix';
+}
 
 class FeeList extends StatelessWidget {
   const FeeList(this.sid, {super.key, this.adminActions = false});

@@ -13,7 +13,7 @@ class ServerConfig {
   static const showDemo = !bool.fromEnvironment('EDU_HIDE_DEMO');
 
   /// The school PC on the Wi-Fi (start.ps1 shows its address). Port 8000 is the EduConnect API.
-  static const school = 'http://192.168.1.16:8000';
+  static const school = 'http://192.168.1.135:8000';
 
   /// The API on this PC, reached from a USB/wireless-debugging phone through `adb reverse tcp:8000 tcp:8000`.
   static const local = 'http://127.0.0.1:8000';

@@ -36,7 +36,7 @@
                 <h2>@(s == null ? "Your work" : "Turned in")</h2>
                 @if (s != null) { <div class="muted small mb">Turned in @Fmt.DateTimeShort(s.SubmittedAt). You can update it until it's graded.</div> }
                 @if (A.Due < DateTime.Now && s == null) { <div class="alert warn"><Icon Name="schedule" />This is past the due date. It will be marked late.</div> }
-                <textarea @bind="_text" placeholder="Type your answer or describe what you're turning in…" style="min-height:160px"></textarea>
+                <textarea @bind="_text" @bind:event="oninput" placeholder="Type your answer or describe what you're turning in…" style="min-height:160px"></textarea>
                 <div class="row mt"><span class="grow"></span><button class="btn" disabled="@(Busy || string.IsNullOrWhiteSpace(_text))" @onclick="TurnIn"><Icon Name="upload" />@(s == null ? "Turn in" : "Update")</button></div>
             }
         </div>
@@ -46,10 +46,12 @@
 @code {
     [Parameter] public int Id { get; set; }
     AssignmentDto? A;
-    string _text = "";
+    string _text = "", _saved = ""; // what is typed, and what the school has
     int? TeacherUserId;
 
-    protected override bool ReloadOn(string topic) => topic == "assignments" && string.IsNullOrEmpty(_text);
+    protected override bool ReloadOn(string topic) => topic == "assignments";
+    protected override object? PageKey => Id;
+    protected override void OnPageKeyChanged() { A = null; _text = _saved = ""; }
     protected override bool ReloadOnChildChange => true;
 
     protected override async Task LoadAsync()
@@ -57,12 +59,18 @@
         int? child = null;
         if (Me.IsParent) child = ChildId((await Api.GetAsync<MeDto>("me")).Children);
         A = await Api.GetAsync<AssignmentDto>(child == null ? $"assignments/{Id}" : $"assignments/{Id}?student_id={child}");
-        _text = A.Submission?.Score == null ? A.Submission?.Text ?? _text : "";
+        var sent = A.Submission?.Text ?? "";
+        if (_text == _saved) _text = sent; // keep an answer that is being typed
+        _saved = sent;
         if (Me.IsParent) TeacherUserId = (await Api.GetAsync<List<TeacherDto>>("teachers")).FirstOrDefault(t => t.Id == A.TeacherId)?.UserId;
     }
 
     async Task TurnIn()
     {
-        if (await Run(() => Api.PostAsync($"assignments/{Id}/submit", new { Text = _text }), "Turned in · your teacher has been notified")) await ReloadAsync();
+        if (await Run(() => Api.PostAsync($"assignments/{Id}/submit", new { Text = _text }), "Turned in · your teacher has been notified"))
+        {
+            _saved = _text;
+            await ReloadAsync();
+        }
     }
 }

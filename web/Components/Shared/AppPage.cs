@@ -47,6 +47,25 @@ public class AppPage : ComponentBase, IDisposable
         await OnLoadedAsync();
     }
 
+    /// <summary>The record in the page's address (e.g. the id in /tasks/5). When it changes, the page loads the new record.</summary>
+    protected virtual object? PageKey => null;
+
+    /// <summary>Clears what belongs to the previous record before the new one loads.</summary>
+    protected virtual void OnPageKeyChanged() { }
+
+    private object? _pageKey;
+    private bool _pageKeySet;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var same = !_pageKeySet || Equals(_pageKey, PageKey); // the first time, OnInitializedAsync has just loaded it
+        _pageKeySet = true;
+        _pageKey = PageKey;
+        if (same) return;
+        OnPageKeyChanged();
+        await ReloadAsync();
+    }
+
     /// <summary>Runs once after the first load (e.g. open a dialog requested in the URL).</summary>
     protected virtual Task OnLoadedAsync() => Task.CompletedTask;
 

@@ -298,6 +298,8 @@ class _ToastHostState extends State<ToastHost> {
   void initState() {
     super.initState();
     _sub = widget.store.toasts.stream.listen((n) {
+      // The server refused it: don't leave "sent" or "saved" on screen next to the error.
+      if (mounted && n.title == "Couldn't save") ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
       setState(() {
         _items.insert(0, n);
         if (_items.length > 3) _items.removeLast();

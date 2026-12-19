@@ -36,5 +36,7 @@
 @code {
     [Parameter] public int Id { get; set; }
     FeeDto? F;
+    protected override object? PageKey => Id;
+    protected override void OnPageKeyChanged() => F = null;
     protected override async Task LoadAsync() => F = await Api.GetAsync<FeeDto>($"fees/{Id}");
 }

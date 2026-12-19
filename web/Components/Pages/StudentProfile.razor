@@ -82,5 +82,7 @@
     string _tab = "Profile";
     IEnumerable<string> Tabs => Me.IsTeacher ? ["Profile", "Grades", "Attendance"] : ["Profile", "Grades", "Attendance", "Fees"];
 
+    protected override object? PageKey => Id;
+    protected override void OnPageKeyChanged() { S = null; _tab = "Profile"; }
     protected override async Task LoadAsync() => S = await Api.GetAsync<StudentDetail>($"students/{Id}");
 }

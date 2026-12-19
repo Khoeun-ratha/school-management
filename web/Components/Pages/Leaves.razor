@@ -72,7 +72,7 @@
 <Modal Show="_decline != null" ShowChanged="_ => _decline = null" Title="Decline leave request">
     <ChildContent>
         <p>Let @_decline?.RequestedByName know why the request for @_decline?.StudentName is declined.</p>
-        <textarea @bind="_note" placeholder="Reason (required)"></textarea>
+        <textarea @bind="_note" @bind:event="oninput" placeholder="Reason (required)"></textarea>
     </ChildContent>
     <Footer>
         <button class="btn ghost" @onclick="() => _decline = null">Cancel</button>

@@ -173,6 +173,7 @@ public class AttendanceSaved
 {
     public List<string> Absent { get; set; } = [];
     public List<string> Late { get; set; } = [];
+    public int Alerted { get; set; }
 }
 
 public class StudentAttendance

@@ -83,7 +83,7 @@ app.UseAuthorization();
 app.UseAntiforgery();
 
 // Sign out: end the API session too. GET (with ?expired=1) is used when the API no longer accepts the session.
-async Task<IResult> SignOut(HttpContext ctx, ApiClient api, bool? expired)
+async Task<IResult> SignOut(HttpContext ctx, ApiClient api, string? expired)
 {
     var token = ctx.User.FindFirstValue(ApiClient.TokenClaim);
     if (token != null)
@@ -91,7 +91,7 @@ async Task<IResult> SignOut(HttpContext ctx, ApiClient api, bool? expired)
         try { await api.WithToken(token).PostAsync("auth/logout"); } catch (ApiException) { }
     }
     await ctx.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
-    return Results.Redirect(expired == true ? "/login?expired=1" : "/login");
+    return Results.Redirect(expired == "1" ? "/login?expired=1" : "/login");
 }
 app.MapGet("/healthz", (LiveBus bus) => Results.Ok(new { ok = true, api = server.Url.ToString(), live = bus.Connected })).AllowAnonymous();
 app.MapPost("/account/logout", SignOut);

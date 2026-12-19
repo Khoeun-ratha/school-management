@@ -11,10 +11,10 @@ import json
 import math
 import os
 import secrets
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 def _load_env_file() -> None:
     """Reads api/.env (KEY=VALUE lines, not in git): the database login and the service key live there.
@@ -135,6 +135,9 @@ class Ctx:
 def SECTIONS_ALL(db) -> list[str]:
     found = [r["section"] for r in rows(db, "SELECT DISTINCT section FROM students UNION SELECT DISTINCT section FROM classes")]
     return sorted(set(found) | set(SECTIONS))
+
+
+DAYS = ["", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
 
 
 def qs(items) -> str:
@@ -319,13 +322,31 @@ def student_out(db, s: dict) -> dict:
 
 def assignment_out(db, a: dict, sid: int | None = None) -> dict:
     total = scalar(db, "SELECT COUNT(*) FROM students WHERE section=? AND status='Active'", a["section"])
-    subs = scalar(db, "SELECT COUNT(*) FROM submissions WHERE assignment_id=?", a["id"])
-    graded = scalar(db, "SELECT COUNT(*) FROM submissions WHERE assignment_id=? AND score IS NOT NULL", a["id"])
+    # Only students still in the class: the same people as the roster and the "students" total.
+    handed_in = ("SELECT COUNT(*) FROM submissions x JOIN students s ON s.id=x.student_id "
+                 "WHERE x.assignment_id=? AND s.section=? AND s.status='Active'")
+    subs = scalar(db, handed_in, a["id"], a["section"])
+    graded = scalar(db, handed_in + " AND x.score IS NOT NULL", a["id"], a["section"])
     t = one(db, "SELECT name FROM teachers WHERE id=?", a["teacher_id"])
     out = {**a, "teacher_name": t["name"] if t else "-", "students": total, "submitted": subs, "graded": graded}
     if sid is not None:
         out["submission"] = one(db, "SELECT * FROM submissions WHERE assignment_id=? AND student_id=?", a["id"], sid)
     return out
+
+
+def school_now() -> dt.datetime:
+    """The school's wall clock (EDU_TZ), which may differ from the server's."""
+    return dt.datetime.fromisoformat(now())
+
+
+def check_dob(dob: str | None) -> None:
+    if dob and parse_date(dob, "date of birth") >= today():
+        raise HTTPException(422, "Date of birth must be in the past")
+
+
+def check_subject(subject: str) -> None:
+    if subject not in SUBJECTS:
+        raise HTTPException(422, "Unknown subject")
 
 
 def credentials(role: str, login: str, password: str, name: str) -> dict:
@@ -340,6 +361,14 @@ def parse_date(s: str, field: str) -> dt.date:
 
 
 # ---------------------------------------------------------------- body models --
+def text(min_length: int = 0, max_length: int = 200):
+    """Text without surrounding spaces. MySQL's VARCHAR columns hold 255 characters, so every field has a limit."""
+    return Annotated[str, StringConstraints(strip_whitespace=True, min_length=min_length, max_length=max_length)]
+
+
+Name, Email, Phone, Section, Title = text(2, 120), text(0, 200), text(0, 40), text(1, 20), text(3, 150)
+
+
 class LoginIn(BaseModel):
     login: str = Field(max_length=200)
     password: str = Field(max_length=PASSWORD_MAX)
@@ -350,17 +379,17 @@ class ForgotIn(BaseModel):
 
 
 class RegisterIn(BaseModel):
-    name: str = Field(min_length=2, max_length=120)
-    email: str = Field(max_length=200)
+    name: Name
+    email: Email
     password: str = Field(max_length=PASSWORD_MAX)
     role: Literal["parent", "student"]
-    phone: str | None = None
-    student_no: str | None = None  # the student's ID (own ID for students, child's ID for parents)
+    phone: Phone | None = None
+    student_no: Email | None = None  # the student's ID (own ID for students, child's ID for parents)
 
 
 class ProfileIn(BaseModel):
-    email: str
-    phone: str | None = None
+    email: Email
+    phone: Phone | None = None
 
 
 class PasswordIn(BaseModel):
@@ -369,22 +398,22 @@ class PasswordIn(BaseModel):
 
 
 class StudentIn(BaseModel):
-    name: str = Field(min_length=2)
-    section: str
+    name: Name
+    section: Section
     dob: str | None = None
-    gender: str | None = None
-    status: str | None = None
-    parent_name: str | None = None
-    parent_email: str | None = None
-    parent_phone: str | None = None
+    gender: text(0, 20) | None = None
+    status: text(1, 40) | None = None
+    parent_name: text(0, 120) | None = None
+    parent_email: Email | None = None
+    parent_phone: Phone | None = None
 
 
 class TeacherIn(BaseModel):
-    name: str = Field(min_length=2)
-    email: str | None = None
-    phone: str | None = None
-    subject: str
-    status: str | None = None
+    name: Name
+    email: Email | None = None
+    phone: Phone | None = None
+    subject: text(1, 60)
+    status: text(1, 40) | None = None
 
 
 class ApproveIn(BaseModel):
@@ -396,10 +425,10 @@ class ActiveIn(BaseModel):
 
 
 class ClassIn(BaseModel):
-    subject: str
+    subject: text(1, 60)
     teacher_id: int
-    section: str
-    room: str = Field(min_length=1)
+    section: Section
+    room: text(1, 60)
     day: int = Field(ge=1, le=5)
     start: int = Field(ge=0, lt=1440)
     end: int = Field(gt=0, le=1440)
@@ -411,26 +440,26 @@ class AttRec(BaseModel):
 
 
 class AttendanceIn(BaseModel):
-    section: str
+    section: Section
     date: str
     records: list[AttRec]
 
 
 class AssignmentIn(BaseModel):
-    section: str
-    title: str = Field(min_length=3)
-    description: str = ""
+    section: Section
+    title: Title
+    description: text(0, 5000) = ""
     due: str
     max_score: int = Field(ge=1, le=1000)
 
 
 class SubmitIn(BaseModel):
-    text: str = Field(min_length=1)
+    text: text(1, 15000)
 
 
 class GradeIn(BaseModel):
     score: int = Field(ge=0)
-    feedback: str = ""
+    feedback: text(0, 2000) = ""
 
 
 class GradeRowIn(BaseModel):
@@ -441,58 +470,58 @@ class GradeRowIn(BaseModel):
 
 
 class GradebookIn(BaseModel):
-    section: str
-    subject: str
+    section: Section
+    subject: text(1, 60)
     rows: list[GradeRowIn]
 
 
 class PublishIn(BaseModel):
-    section: str
-    subject: str
+    section: Section
+    subject: text(1, 60)
 
 
 class FeeIn(BaseModel):
-    title: str = Field(min_length=2)
-    amount: float = Field(gt=0)
+    title: text(2, 150)
+    amount: float = Field(ge=0.01, le=1_000_000)
     due: str
     student_id: int | None = None
-    section: str | None = None
+    section: Section | None = None
 
 
 class PayIn(BaseModel):
-    method: str = "Card"
+    method: text(1, 60) = "Card"
 
 
 class LeaveIn(BaseModel):
     student_id: int
     from_date: str
     to_date: str
-    type: str
-    reason: str = Field(min_length=3)
+    type: text(1, 40)
+    reason: text(3, 1000)
 
 
 class DecideIn(BaseModel):
     approve: bool
-    note: str = ""
+    note: text(0, 1000) = ""
 
 
 class AnnouncementIn(BaseModel):
-    title: str = Field(min_length=3)
-    body: str = Field(min_length=3)
+    title: Title
+    body: text(3, 5000)
     audience: Literal["all", "teachers", "students", "parents"]
 
 
 class EventIn(BaseModel):
-    title: str = Field(min_length=3)
+    title: Title
     date: str
-    time: str | None = None
-    location: str | None = None
-    description: str | None = None
-    category: str = "General"
+    time: text(0, 20) | None = None
+    location: text(0, 150) | None = None
+    description: text(0, 5000) | None = None
+    category: text(1, 40) = "General"
 
 
 class MessageIn(BaseModel):
-    text: str = Field(min_length=1)
+    text: text(1, 5000)
 
 
 # ------------------------------------------------------------------------ app --
@@ -604,7 +633,7 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
     @app.put("/me")
     def update_me(body: ProfileIn, c: Ctx = Depends(ctx)):
         email = body.email.strip()
-        if "@" not in email:
+        if "@" not in email or "." not in email.split("@")[-1]:
             raise HTTPException(422, "Enter a valid email")
         if one(c.db, "SELECT id FROM users WHERE email=? AND id<>?", email, c.id):
             raise HTTPException(409, "This email is already used by another account")
@@ -770,7 +799,9 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
             out.update({
                 "classes_today": classes,
                 "my_students": len(c.student_ids()),
-                "to_grade": scalar(db, "SELECT COUNT(*) FROM submissions s JOIN assignments a ON a.id=s.assignment_id WHERE a.teacher_id=? AND s.score IS NULL", tid),
+                "to_grade": scalar(db, "SELECT COUNT(*) FROM submissions s JOIN assignments a ON a.id=s.assignment_id "
+                                      "JOIN students st ON st.id=s.student_id "
+                                      "WHERE a.teacher_id=? AND s.score IS NULL AND st.section=a.section AND st.status='Active'", tid),
                 "pending_leaves": scalar(db, f"SELECT COUNT(*) FROM leaves l JOIN students s ON s.id=l.student_id WHERE l.status='pending' AND s.section IN ({qs(secs)})", *secs),
                 "assignments": [assignment_out(db, a) for a in rows(db, "SELECT * FROM assignments WHERE teacher_id=? ORDER BY due DESC LIMIT 4", tid)],
             })
@@ -831,6 +862,7 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
         db, year = c.db, today().year
         if body.parent_email and "@" not in body.parent_email:
             raise HTTPException(422, "Enter a valid parent email")
+        check_dob(body.dob)
         creds = []
         db.execute("BEGIN")
         try:
@@ -878,11 +910,14 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
     def update_student(sid: int, body: StudentIn, c: Ctx = Depends(ctx)):
         c.require("admin")
         s = c.require_student(sid)
+        check_dob(body.dob)
         status = body.status or s["status"]
         c.db.execute("UPDATE students SET name=?, section=?, dob=?, gender=?, status=? WHERE id=?",
                      (body.name.strip(), body.section, body.dob, body.gender, status, sid))
         if s["user_id"]:
-            c.db.execute("UPDATE users SET name=?, status=? WHERE id=?", (body.name.strip(), "active" if status == "Active" else "disabled", s["user_id"]))
+            c.db.execute("UPDATE users SET name=? WHERE id=?", (body.name, s["user_id"]))
+            if status != s["status"]:  # other edits must not switch a deactivated login back on
+                c.db.execute("UPDATE users SET status=? WHERE id=?", ("active" if status == "Active" else "disabled", s["user_id"]))
             if status != "Active":
                 c.db.execute("DELETE FROM sessions WHERE user_id=?", (s["user_id"],))
         if status != s["status"]:
@@ -956,18 +991,29 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
                         "reset_requested": bool(u["reset_requested_at"])})
         return out
 
+    def is_linked(db, u: dict) -> bool:
+        """Whether a student or parent account belongs to a student record (staff accounts don't need one)."""
+        if u["role"] == "student":
+            return bool(one(db, "SELECT id FROM students WHERE user_id=?", u["id"]))
+        if u["role"] == "parent":
+            return bool(one(db, "SELECT student_id FROM guardians WHERE parent_id=?", u["id"]))
+        return True
+
     @app.post("/users/{uid}/approve")
     def approve_user(uid: int, body: ApproveIn, c: Ctx = Depends(ctx)):
         c.require("admin")
         u = one(c.db, "SELECT * FROM users WHERE id=?", uid)
         st = one(c.db, "SELECT * FROM students WHERE id=?", body.student_id)
-        if not u or u["status"] != "pending":
+        # A request rejected by mistake (disabled, never linked) can still be approved.
+        if not u or not (u["status"] == "pending" or (u["status"] == "disabled" and not is_linked(c.db, u))):
             raise HTTPException(404, "No pending account")
         if not st:
             raise HTTPException(404, "Student not found")
         if u["role"] == "student":
             if st["user_id"]:
                 raise HTTPException(409, "This student already has an account")
+            if st["status"] != "Active":
+                raise HTTPException(409, f"{st['name']} is {st['status'].lower()}. Set the student to Active first.")
             c.db.execute("UPDATE students SET user_id=? WHERE id=?", (uid, st["id"]))
             c.db.execute("UPDATE users SET login_id=? WHERE id=?", (st["student_no"], uid))
         else:
@@ -986,6 +1032,12 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
         u = one(c.db, "SELECT * FROM users WHERE id=?", uid)
         if not u:
             raise HTTPException(404, "User not found")
+        if body.active:
+            if not is_linked(c.db, u):
+                raise HTTPException(409, "Review this request and choose the student before activating the account")
+            st = one(c.db, "SELECT * FROM students WHERE user_id=?", uid) if u["role"] == "student" else None
+            if st and st["status"] != "Active":
+                raise HTTPException(409, f"{st['name']} is {st['status'].lower()}. Set the student to Active on the Students page instead.")
         c.db.execute("UPDATE users SET status=?, failed_logins=0, locked_until=NULL WHERE id=?", ("active" if body.active else "disabled", uid))
         if not body.active:
             c.db.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
@@ -1027,12 +1079,20 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
                 args += secs
         return [class_out(c.db, x) for x in rows(c.db, sql + " ORDER BY day, start", *args)]
 
+    def tell_removed(c: Ctx, x: dict) -> None:
+        """Tells a teacher that a class is no longer theirs."""
+        uid = scalar(c.db, "SELECT user_id FROM teachers WHERE id=?", x["teacher_id"])
+        if uid:
+            notify(c.db, uid, "Timetable updated", f"{x['subject']} with {x['section']}, {DAYS[x['day']]} {x['start'] // 60:02d}:{x['start'] % 60:02d} "
+                                                   "was removed from your timetable.", "schedule", "/timetable")
+
     def save_class(c: Ctx, body: ClassIn, cid: int | None):
         c.require("admin")
         if body.end <= body.start:
             raise HTTPException(422, "End time must be after start time")
         if not one(c.db, "SELECT id FROM teachers WHERE id=?", body.teacher_id):
             raise HTTPException(404, "Teacher not found")
+        old = one(c.db, "SELECT * FROM classes WHERE id=?", cid) if cid else None
         data = body.model_dump()
         msg = clash(c.db, data, cid)
         if msg:
@@ -1043,10 +1103,11 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
         else:
             cid = c.db.execute('INSERT INTO classes(subject,teacher_id,section,room,day,start,"end") VALUES(?,?,?,?,?,?,?)',
                                (body.subject, body.teacher_id, body.section, body.room, body.day, body.start, body.end)).lastrowid
+        if old and old["teacher_id"] != body.teacher_id:
+            tell_removed(c, old)
         t = one(c.db, "SELECT * FROM teachers WHERE id=?", body.teacher_id)
         if t["user_id"]:
-            days = ["", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
-            notify(c.db, t["user_id"], "Timetable updated", f"{body.subject} with {body.section}, {days[body.day]} {body.start // 60:02d}:{body.start % 60:02d} in {body.room}.", "schedule", "/timetable")
+            notify(c.db, t["user_id"], "Timetable updated", f"{body.subject} with {body.section}, {DAYS[body.day]} {body.start // 60:02d}:{body.start % 60:02d} in {body.room}.", "schedule", "/timetable")
         log(c.db, f"Timetable: {body.subject} ({body.section}) saved", "schedule")
         changed("classes")
         return class_out(c.db, one(c.db, "SELECT * FROM classes WHERE id=?", cid))
@@ -1068,6 +1129,7 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
         if not x:
             raise HTTPException(404, "Class not found")
         c.db.execute("DELETE FROM classes WHERE id=?", (cid,))
+        tell_removed(c, x)
         log(c.db, f"Timetable: {x['subject']} ({x['section']}) removed", "schedule")
         changed("classes")
         return {"ok": True}
@@ -1097,11 +1159,11 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
         if d > today():
             raise HTTPException(422, "Attendance can't be taken for a future date")
         valid = {r["id"]: r for r in rows(c.db, "SELECT * FROM students WHERE section=?", body.section)}
-        absent, late = [], []
+        if any(r.student_id not in valid for r in body.records):  # checked first: save everything or nothing
+            raise HTTPException(422, "Student is not in this section")
+        absent, late, unexcused, alerted = [], [], [], 0
         for r in body.records:
-            s = valid.get(r.student_id)
-            if not s:
-                raise HTTPException(422, "Student is not in this section")
+            s = valid[r.student_id]
             prev = one(c.db, "SELECT status FROM attendance WHERE student_id=? AND date=?", r.student_id, body.date)
             c.db.execute("INSERT INTO attendance(student_id,date,status,marked_by,marked_at) VALUES(?,?,?,?,?) "
                          "ON CONFLICT(student_id,date) DO UPDATE SET status=excluded.status, marked_by=excluded.marked_by, marked_at=excluded.marked_at",
@@ -1111,15 +1173,18 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
                 (absent if r.status == "A" else late).append(s["name"])
                 if not excused:
                     word = "absent" if r.status == "A" else "late"
+                    alerted += 1
+                    if r.status == "A":
+                        unexcused.append(s["name"])
                     for p in parents_of(c.db, r.student_id):
                         notify(c.db, p, f"{s['name']} marked {word}", f"{s['name']} was marked {word} on {body.date} by {c.name}.", "attendance", "/attendance")
-        if absent:
+        if unexcused:
             for a in admins(c.db):
                 if a != c.id:
-                    notify(c.db, a, f"Absence report · {body.section}", f"{len(absent)} absent: {', '.join(absent)}", "attendance", "/reports")
+                    notify(c.db, a, f"Absence report · {body.section}", f"{len(unexcused)} absent: {', '.join(unexcused)}", "attendance", "/reports")
         log(c.db, f"{c.name} took attendance for {body.section} ({len(absent)} absent, {len(late)} late)", "attendance")
         changed("attendance")
-        return {"ok": True, "absent": absent, "late": late}
+        return {"ok": True, "absent": absent, "late": late, "alerted": alerted}
 
     @app.get("/attendance/student/{sid}")
     def student_attendance(sid: int, days: int = 60, c: Ctx = Depends(ctx)):
@@ -1151,7 +1216,9 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
             due = dt.datetime.fromisoformat(body.due)
         except ValueError:
             raise HTTPException(422, "Invalid due date")
-        if due < dt.datetime.now():
+        if due.tzinfo:
+            raise HTTPException(422, "Invalid due date")
+        if due < school_now():
             raise HTTPException(422, "Due date must be in the future")
         subj = c.teacher["subject"]
         aid = c.db.execute("INSERT INTO assignments(teacher_id,subject,section,title,description,due,max_score,created_at) VALUES(?,?,?,?,?,?,?,?)",
@@ -1167,7 +1234,8 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
     @app.get("/assignments/{aid}")
     def get_assignment(aid: int, student_id: int | None = None, c: Ctx = Depends(ctx)):
         a = one(c.db, "SELECT * FROM assignments WHERE id=?", aid)
-        if not a or a["section"] not in c.sections():
+        own = bool(a and c.teacher and a["teacher_id"] == c.teacher["id"])  # also after a timetable change
+        if not a or not (own or a["section"] in c.sections()):
             raise HTTPException(404, "Assignment not found")
         if c.role in ("teacher", "admin"):
             out = assignment_out(c.db, a)
@@ -1190,7 +1258,7 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
         prev = one(c.db, "SELECT * FROM submissions WHERE assignment_id=? AND student_id=?", aid, c.student["id"])
         if prev and prev["score"] is not None:
             raise HTTPException(409, "This work has already been graded")
-        late = dt.datetime.now() > dt.datetime.fromisoformat(a["due"])
+        late = school_now() > dt.datetime.fromisoformat(a["due"])
         c.db.execute("INSERT INTO submissions(assignment_id,student_id,text,submitted_at) VALUES(?,?,?,?) "
                      "ON CONFLICT(assignment_id,student_id) DO UPDATE SET text=excluded.text, submitted_at=excluded.submitted_at",
                      (aid, c.student["id"], body.text, now()))
@@ -1241,6 +1309,10 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
         subject = c.teacher["subject"] if c.teacher else body.subject
         if body.section not in c.sections():
             raise HTTPException(403, "You don't teach this section")
+        check_subject(subject)
+        allowed = {r["id"] for r in rows(c.db, "SELECT id FROM students WHERE section=?", body.section)}
+        if any(r.student_id not in allowed for r in body.rows):
+            raise HTTPException(422, "Student is not in this section")
         for r in body.rows:
             old = one(c.db, "SELECT * FROM grades WHERE student_id=? AND subject=?", r.student_id, subject)
             same = old and (old["term1"], old["mid"], old["term2"]) == (r.term1, r.mid, r.term2)
@@ -1258,6 +1330,9 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
         subject = c.teacher["subject"] if c.teacher else body.subject
         if body.section not in c.sections():
             raise HTTPException(403, "You don't teach this section")
+        if not scalar(c.db, "SELECT COUNT(*) FROM grades g JOIN students s ON s.id=g.student_id WHERE g.subject=? AND s.section=? "
+                            "AND s.status='Active' AND (g.term1 IS NOT NULL OR g.mid IS NOT NULL OR g.term2 IS NOT NULL)", subject, body.section):
+            raise HTTPException(422, "Enter at least one score before publishing")
         c.db.execute("UPDATE grades SET published=1 WHERE subject=? AND student_id IN (SELECT id FROM students WHERE section=?)", (subject, body.section))
         for u in section_student_users(c.db, body.section) + section_parent_users(c.db, body.section):
             notify(c.db, u, f"{subject} results published", f"New {subject} results are available for {body.section}.", "grade", "/grades")
@@ -1285,13 +1360,16 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
     @app.post("/fees")
     def issue_fee(body: FeeIn, c: Ctx = Depends(ctx)):
         c.require("admin")
-        parse_date(body.due, "due date")
+        if parse_date(body.due, "due date") < today():
+            raise HTTPException(422, "Due date can't be in the past")
         if body.student_id:
             targets = [c.require_student(body.student_id)]
         elif body.section:
             targets = rows(c.db, "SELECT * FROM students WHERE section=? AND status='Active'", body.section)
         else:
             raise HTTPException(422, "Choose a student or a section")
+        if not targets:
+            raise HTTPException(422, f"There are no active students in {body.section}")
         for s in targets:
             c.db.execute("INSERT INTO fees(student_id,title,amount,due) VALUES(?,?,?,?)", (s["id"], body.title.strip(), body.amount, body.due))
             for p in parents_of(c.db, s["id"]):
@@ -1308,10 +1386,12 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
             raise HTTPException(404, "Fee not found")
         if f["paid_at"]:
             raise HTTPException(409, "This fee is already paid")
-        ts = dt.datetime.now().replace(microsecond=0)
+        ts = school_now()
         receipt = f"RC-{ts:%Y%m%d}-{fid:04d}"
         method = body.method if c.role == "parent" else f"{body.method} (recorded by office)"
-        c.db.execute("UPDATE fees SET paid_at=?, method=?, receipt_no=? WHERE id=?", (ts.isoformat(), method, receipt, fid))
+        done = c.db.execute("UPDATE fees SET paid_at=?, method=?, receipt_no=? WHERE id=? AND paid_at IS NULL", (ts.isoformat(), method, receipt, fid))
+        if not done.rowcount:  # someone else paid it a moment ago
+            raise HTTPException(409, "This fee is already paid")
         s = one(c.db, "SELECT * FROM students WHERE id=?", f["student_id"])
         text = f"${f['amount']:,.2f} {f['title']} for {s['name']}"
         for a in admins(c.db):
@@ -1331,7 +1411,7 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
             raise HTTPException(404, "No unpaid fee found")
         s = one(c.db, "SELECT * FROM students WHERE id=?", f["student_id"])
         for p in parents_of(c.db, s["id"]):
-            notify(c.db, p, f"Reminder: {f['title']}", f"${f['amount']:,.2f} for {s['name']} was due {f['due']}.", "fees", "/fees")
+            notify(c.db, p, f"Reminder: {f['title']}", f"${f['amount']:,.2f} for {s['name']} {'was' if fee_status(f) == 'overdue' else 'is'} due {f['due']}.", "fees", "/fees")
         c.db.execute("UPDATE fees SET reminded_at=? WHERE id=?", (now(), fid))
         changed("fees")
         return {"ok": True}
@@ -1396,6 +1476,9 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
         if l["status"] != "pending":
             raise HTTPException(409, "Only pending requests can be cancelled")
         c.db.execute("DELETE FROM leaves WHERE id=?", (lid,))
+        s = one(c.db, "SELECT * FROM students WHERE id=?", l["student_id"])
+        for u in section_teacher_users(c.db, s["section"]) + admins(c.db):
+            notify(c.db, u, "Leave request cancelled", f"{c.name} cancelled the leave request for {s['name']} ({l['from_date']} to {l['to_date']}).", "leave", "/leaves")
         changed("leaves")
         return {"ok": True}
 
@@ -1404,7 +1487,11 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
         if c.role == "admin":
             return rows(c.db, "SELECT * FROM announcements ORDER BY id DESC")
         aud = {"teacher": "teachers", "student": "students", "parent": "parents"}[c.role]
-        return rows(c.db, "SELECT * FROM announcements WHERE audience IN ('all', ?) OR author_id=? ORDER BY id DESC", aud, c.id)
+        out = rows(c.db, "SELECT a.*, u.role AS author_role FROM announcements a LEFT JOIN users u ON u.id=a.author_id "
+                         "WHERE a.audience IN ('all', ?) OR a.author_id=? ORDER BY a.id DESC", aud, c.id)
+        # A teacher's announcement is only for the classes they teach.
+        mine = {u for s in c.sections() for u in section_teacher_users(c.db, s)} | {c.id}
+        return [{k: v for k, v in a.items() if k != "author_role"} for a in out if a["author_role"] != "teacher" or a["author_id"] in mine]
 
     @app.get("/announcements")
     def list_announcements(c: Ctx = Depends(ctx)):
@@ -1484,12 +1571,12 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
             ids = set(admins(db))
             for s in secs:
                 ids |= set(section_parent_users(db, s)) | set(section_student_users(db, s))
-            q = rows(db, f"SELECT id, name, role FROM users WHERE id IN ({qs(list(ids))}) ORDER BY role, name", *ids)
+            q = rows(db, f"SELECT id, name, role FROM users WHERE status='active' AND id IN ({qs(list(ids))}) ORDER BY role, name", *ids)
         else:
             ids = set(admins(db)) if c.role == "parent" else set()
             for s in c.sections():
                 ids |= set(section_teacher_users(db, s))
-            q = rows(db, f"SELECT id, name, role FROM users WHERE id IN ({qs(list(ids))}) ORDER BY role DESC, name", *ids)
+            q = rows(db, f"SELECT id, name, role FROM users WHERE status='active' AND id IN ({qs(list(ids))}) ORDER BY role DESC, name", *ids)
         for u in q:
             u["detail"] = contact_detail(db, u)
         return [u for u in q if u["id"] != c.id]
@@ -1527,13 +1614,15 @@ def create_app(db_path: str | None = None, seed: bool = True) -> FastAPI:
         u = one(c.db, "SELECT id, name, role FROM users WHERE id=?", uid)
         if not u:
             raise HTTPException(404, "User not found")
-        c.db.execute("UPDATE messages SET read=1 WHERE from_id=? AND to_id=? AND read=0", (uid, c.id))
+        if c.db.execute("UPDATE messages SET read=1 WHERE from_id=? AND to_id=? AND read=0", (uid, c.id)).rowcount:
+            changed("messages")  # the unread counter on this user's other screens
         msgs = rows(c.db, "SELECT * FROM messages WHERE (from_id=? AND to_id=?) OR (from_id=? AND to_id=?) ORDER BY id", c.id, uid, uid, c.id)
         return {"user": {**u, "detail": contact_detail(c.db, u)}, "messages": msgs}
 
     @app.post("/messages/{uid}")
     def send(uid: int, body: MessageIn, c: Ctx = Depends(ctx)):
-        allowed = {u["id"] for u in contacts_of(c)} | {r["from_id"] for r in rows(c.db, "SELECT DISTINCT from_id FROM messages WHERE to_id=?", c.id)}
+        allowed = {u["id"] for u in contacts_of(c)} | {r["from_id"] for r in rows(c.db, "SELECT DISTINCT m.from_id FROM messages m JOIN users u ON u.id=m.from_id "
+                                                                           "WHERE m.to_id=? AND u.status='active'", c.id)}
         if uid not in allowed:
             raise HTTPException(403, "You can't message this person")
         mid = c.db.execute("INSERT INTO messages(from_id,to_id,text,sent_at) VALUES(?,?,?,?)", (c.id, uid, body.text.strip(), now())).lastrowid

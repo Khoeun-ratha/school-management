@@ -4,8 +4,8 @@
     @if (Me.IsStaff)
     {
         <PageHead Title="Take attendance" Sub="Absent and late students' parents are alerted instantly.">
-            <select style="width:auto" value="@_section" @onchange="e => Change(section: e.Value?.ToString())">@foreach (var s in _sections) { <option value="@s">Grade @s</option> }</select>
-            <input type="date" style="width:auto" value="@_date.ToString("yyyy-MM-dd")" max="@Fmt.Today.ToString("yyyy-MM-dd")" @onchange="e => Change(date: e.Value?.ToString())" />
+            <select @key="@($"section{_pick}")" style="width:auto" value="@_section" @onchange="e => Change(section: e.Value?.ToString())">@foreach (var s in _sections) { <option value="@s">Grade @s</option> }</select>
+            <input @key="@($"date{_pick}")" type="date" style="width:auto" value="@_date.ToString("yyyy-MM-dd")" max="@Fmt.Today.ToString("yyyy-MM-dd")" @onchange="e => Change(date: e.Value?.ToString())" />
         </PageHead>
         @if (LoadError != null) { <div class="alert error">@LoadError</div> }
         @if (_sheet.Count > 0)
@@ -92,6 +92,7 @@
     DateOnly _date = Fmt.Today;
     List<SheetRow> _sheet = [];
     bool _dirty;
+    int _pick; // changes to redraw the pickers with the class and date that are really shown
     StudentAttendance? _hist;
     List<StudentDto> _children = [];
     int? _childId;
@@ -125,9 +126,13 @@
 
     async Task Change(string? section = null, string? date = null)
     {
+        if (_dirty) { _pick++; Ui.Show("Submit your attendance changes first", error: true); return; }
         if (section != null) _section = section;
-        if (date != null && DateOnly.TryParse(date, out var d)) _date = d;
-        _dirty = false;
+        if (date != null)
+        {
+            if (DateOnly.TryParse(date, out var d) && d <= Fmt.Today) _date = d;
+            else { _pick++; Ui.Show("Choose today or an earlier date", error: true); return; }
+        }
         await ReloadAsync();
     }
 
@@ -138,7 +143,7 @@
         if (await Run(async () => r = await Api.PostAsync<AttendanceSaved>("attendance", body)))
         {
             _dirty = false;
-            Ui.Show(r!.Absent.Count + r.Late.Count == 0 ? "Attendance saved" : $"Attendance saved · {r.Absent.Count + r.Late.Count} parent alert(s) sent");
+            Ui.Show(r!.Alerted == 0 ? "Attendance saved" : $"Attendance saved · parents of {r.Alerted} student{(r.Alerted == 1 ? "" : "s")} alerted");
             await ReloadAsync();
         }
     }

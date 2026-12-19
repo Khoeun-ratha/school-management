@@ -1,5 +1,7 @@
 // Renders the app with real data from the EduConnect API for every role.
 // Start the API first (see README); the tests are skipped when it is not running.
+// Tests that change data only run when a test server is named, so they never touch the school's database:
+//   flutter test --dart-define=EDU_SERVER=http://127.0.0.1:8002
 import 'dart:io';
 
 import 'package:educonnect/app/shell.dart';
@@ -18,6 +20,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const server = String.fromEnvironment('EDU_SERVER', defaultValue: 'http://127.0.0.1:8000');
+const mayWrite = bool.hasEnvironment('EDU_SERVER');
 const logins = {
   Role.admin: ('admin@educonnect.edu', 'admin123'),
   Role.teacher: ('teacher@educonnect.edu', 'teacher123'),
@@ -60,7 +63,14 @@ void main() {
     binding.platformDispatcher.views.first.devicePixelRatio = 3;
   });
 
-  AppStore storeFor(Role r) => AppStore(server: server)..applySnapshot(snaps[r]!.$1, snaps[r]!.$2);
+  AppStore storeFor(Role r) {
+    final s = AppStore(server: server)..applySnapshot(snaps[r]!.$1, snaps[r]!.$2);
+    // Already read here, so that showing a chat doesn't tell the server it was read.
+    for (final t in s.threads) {
+      s.reads.putIfAbsent(s.myId!, () => {})[t.id] = DateTime.now();
+    }
+    return s;
+  }
 
   Future<void> show(WidgetTester t, AppStore s, Widget page) async {
     await t.pumpWidget(StoreScope(store: s, child: MaterialApp(theme: buildTheme(), home: page)));
@@ -148,6 +158,7 @@ void main() {
   });
 
   test('server round trip: parent leave -> admin approves -> parent gets live notification', () async {
+    if (!mayWrite) return markTestSkipped('Changes data: name a test server with --dart-define=EDU_SERVER');
     if (!up) return markTestSkipped('API not running');
     final parent = AppStore(server: server);
     final admin = AppStore(server: server);
@@ -179,7 +190,43 @@ void main() {
     admin.dispose();
   });
 
+  test('gradebook: missing scores are not 0, typed scores survive a sync, 0 and half marks are published', () async {
+    if (!mayWrite) return markTestSkipped('Changes data: name a test server with --dart-define=EDU_SERVER');
+    if (!up) return markTestSkipped('API not running');
+    final t = AppStore(server: server);
+    expect(await t.signInRemote('teacher@educonnect.edu', 'teacher123'), isNull);
+    final c = t.teacherClasses('t1').firstWhere((c) => c.section == '10-A');
+    final kids = t.classStudents(c.id);
+    final (a, b, other) = (kids[0], kids[1], kids[2]);
+    expect(t.grades[other.id]!['Mathematics']![2], isNull);
+    expect(scoreText(t.grades[other.id]!['Mathematics']![2]), '–');
+    expect(t.overall(other.id), greaterThan(0));
+
+    t.updateGrade(a.id, 'Mathematics', 2, 0);
+    t.updateGrade(b.id, 'Mathematics', 2, 72.5);
+    await t.sync();
+    expect(t.grades[b.id]!['Mathematics']![2], 72.5, reason: 'a sync must not wipe scores being entered');
+    t.publishGrades(c.id);
+
+    final r = Remote(server);
+    await r.login('teacher@educonnect.edu', 'teacher123');
+    late Map<String, dynamic> rows;
+    for (var i = 0; i < 50; i++) {
+      final book = await r.get('gradebook?section=10-A') as Map<String, dynamic>;
+      rows = {for (final x in (book['rows'] as List).cast<Map<String, dynamic>>()) x['name'] as String: x};
+      if (rows[b.name]!['published'] == true && rows[b.name]!['term2'] != null) break;
+      await Future.delayed(const Duration(milliseconds: 100));
+    }
+    expect(rows[a.name]!['term2'], 0);
+    expect(rows[b.name]!['term2'], 72.5);
+    expect(rows[other.name]!['term2'], isNull);
+    await r.logout();
+    t.logout();
+    t.dispose();
+  });
+
   test('server auth: one-time password must be replaced; a session ended elsewhere signs out', () async {
+    if (!mayWrite) return markTestSkipped('Changes data: name a test server with --dart-define=EDU_SERVER');
     if (!up) return markTestSkipped('API not running');
     final admin = Remote(server);
     await admin.login('admin@educonnect.edu', 'admin123');

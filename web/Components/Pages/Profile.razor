@@ -42,18 +42,26 @@
 
 @code {
     MeDto? _me;
-    string _email = "", _phone = "", _cur = "", _new = "", _confirm = "";
+    string _email = "", _phone = "", _savedEmail = "", _savedPhone = "", _cur = "", _new = "", _confirm = "";
 
     protected override bool ReloadOn(string topic) => topic == "users";
 
     protected override async Task LoadAsync()
     {
         _me = await Api.GetAsync<MeDto>("me");
-        _email = _me.Email;
-        _phone = _me.Phone ?? "";
+        // Another change in the school must not wipe what is being typed here.
+        if (_email == _savedEmail) _email = _me.Email;
+        if (_phone == _savedPhone) _phone = _me.Phone ?? "";
+        _savedEmail = _me.Email;
+        _savedPhone = _me.Phone ?? "";
     }
 
-    async Task SaveProfile() => await Run(() => Api.PutAsync("me", new { Email = _email.Trim(), Phone = _phone.Trim() }), "Profile saved");
+    async Task SaveProfile()
+    {
+        if (!await Run(() => Api.PutAsync("me", new { Email = _email.Trim(), Phone = _phone.Trim() }), "Profile saved")) return;
+        (_savedEmail, _savedPhone) = (_email, _phone);
+        await ReloadAsync();
+    }
 
     async Task ChangePassword()
     {

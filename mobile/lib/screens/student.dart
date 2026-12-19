@@ -418,9 +418,9 @@ class StudentGradesScreen extends StatelessWidget {
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [
         AppCard(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Term 2 by subject', style: TextStyle(fontWeight: FontWeight.w700)),
+            const Text('Average by subject', style: TextStyle(fontWeight: FontWeight.w700)),
             const SizedBox(height: 10),
-            MiniBarChart(values: [for (final e in g.values) e[2]], labels: [for (final k in g.keys) k.substring(0, 4)], color: C.primary2, height: 140),
+            MiniBarChart(values: [for (final e in g.values) (AppStore.average(e) ?? 0).round()], labels: [for (final k in g.keys) k.substring(0, 4)], color: C.primary2, height: 140),
           ]),
         ),
         const SizedBox(height: 10),

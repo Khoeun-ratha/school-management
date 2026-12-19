@@ -88,7 +88,7 @@ class ParentHome extends StatelessWidget {
               child: Row(children: [
                 const IconBox(Icons.receipt_long_rounded, C.amber),
                 const SizedBox(width: 12),
-                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('${money(dueAmt)} outstanding', style: const TextStyle(fontWeight: FontWeight.w800)), Text('${due.length} unpaid fee${due.length > 1 ? 's' : ''} · next ${dueText(due.first.due).toLowerCase()}', style: const TextStyle(fontSize: 12, color: C.muted))])),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('${money(dueAmt)} outstanding', style: const TextStyle(fontWeight: FontWeight.w800)), Text('${due.length} unpaid fee${due.length > 1 ? 's' : ''} · ${due.first.due.isBefore(DateUtils.dateOnly(DateTime.now())) ? 'oldest' : 'next'} ${dueText(due.first.due).toLowerCase()}', style: const TextStyle(fontSize: 12, color: C.muted))])),
                 SizedBox(width: 80, child: PrimaryButton('Pay', height: 38, onPressed: () => push(context, PaymentScreen(due.first.id)))),
               ]),
             ),
@@ -303,7 +303,7 @@ class ReceiptView extends StatelessWidget {
           for (final x in fees) _r(x.title, money(x.amount)),
           const Divider(height: 18),
           _r('Student', '${student.name} (${student.section})'),
-          _r('Receipt No.', f.receipt ?? '—'),
+          _r(fees.length > 1 ? 'Receipt Nos.' : 'Receipt No.', [for (final x in fees) x.receipt ?? '—'].join('\n')),
           _r('Method', f.method ?? 'Cash'),
           _r('Date', f.paidAt == null ? '—' : '${fmtDate(f.paidAt!)} ${fmtClock(f.paidAt!)}'),
         ]),
@@ -417,7 +417,7 @@ class ReportCardScreen extends StatelessWidget {
     final st = s.student(sid)!;
     final g = s.grades[sid]!;
     final att = s.attendanceOf(sid);
-    final avg = g.values.map((x) => x[2]).reduce((a, b) => a + b) / g.length;
+    final avg = s.overall(sid);
     return Scaffold(
       appBar: Header('Report Card', actions: [CircleBtn(Icons.download_rounded, onTap: () => snack(context, 'PDF export is UI only in this demo', icon: Icons.picture_as_pdf_rounded, color: C.primary2))]),
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [
@@ -427,7 +427,7 @@ class ReportCardScreen extends StatelessWidget {
               const Icon(Icons.school_rounded, color: C.primary2),
               const SizedBox(width: 8),
               const Expanded(child: Text('EduConnect Academy', style: TextStyle(fontWeight: FontWeight.w800))),
-              Text('2024–2025 · Term 2', style: const TextStyle(fontSize: 12, color: C.muted)),
+              const Text('Published results', style: TextStyle(fontSize: 12, color: C.muted)),
             ]),
             const Divider(height: 22),
             Row(children: [
@@ -441,7 +441,7 @@ class ReportCardScreen extends StatelessWidget {
         Row(children: [
           Expanded(child: _box('GPA', s.gpa(sid).toStringAsFixed(2), C.primary2)),
           const SizedBox(width: 8),
-          Expanded(child: _box('Average', '${avg.toStringAsFixed(1)}%', gradeColor(avg.round()))),
+          Expanded(child: _box('Average', scoreText(avg, suffix: '%'), gradeColor(avg))),
           const SizedBox(width: 8),
           Expanded(child: _box('Rank', '#${s.rank(sid)}', C.amber)),
           const SizedBox(width: 8),
@@ -467,16 +467,17 @@ class ReportCardScreen extends StatelessWidget {
                 decoration: const BoxDecoration(border: Border(top: BorderSide(color: C.border))),
                 child: Row(children: [
                   Expanded(flex: 3, child: Text(e.key, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13))),
-                  Expanded(child: Text('${e.value[0]}', textAlign: TextAlign.center, style: const TextStyle(fontSize: 13, color: C.muted))),
-                  Expanded(child: Text('${e.value[1]}', textAlign: TextAlign.center, style: const TextStyle(fontSize: 13, color: C.muted))),
-                  Expanded(child: Text('${e.value[2]}', textAlign: TextAlign.center, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700))),
-                  Expanded(child: Align(alignment: Alignment.centerRight, child: Pill(letter(e.value[2]), gradeColor(e.value[2])))),
+                  Expanded(child: Text(scoreText(e.value[0]), textAlign: TextAlign.center, style: const TextStyle(fontSize: 13, color: C.muted))),
+                  Expanded(child: Text(scoreText(e.value[1]), textAlign: TextAlign.center, style: const TextStyle(fontSize: 13, color: C.muted))),
+                  Expanded(child: Text(scoreText(e.value[2]), textAlign: TextAlign.center, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700))),
+                  Expanded(child: Align(alignment: Alignment.centerRight, child: Pill(letter(AppStore.average(e.value)), gradeColor(AppStore.average(e.value))))),
                 ]),
               ),
           ]),
         ),
-        const SectionTitle("Teacher's Remarks"),
-        AppCard(
+        // Sample text for the offline demo only: the school server has no remarks.
+        if (!s.online) const SectionTitle("Teacher's Remarks"),
+        if (!s.online) AppCard(
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Av('James Anderson', size: 36),
             const SizedBox(width: 12),
@@ -485,7 +486,7 @@ class ReportCardScreen extends StatelessWidget {
                 const Text('Mr. Anderson · Homeroom', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
                 const SizedBox(height: 4),
                 Text(
-                  avg >= 85
+                  (avg ?? 0) >= 85
                       ? '${st.name.split(' ').first} is an outstanding student who participates actively. Keep up the excellent work!'
                       : '${st.name.split(' ').first} is making steady progress. More practice on problem-solving will help reach the next level.',
                   style: const TextStyle(color: C.muted, height: 1.4, fontSize: 13),

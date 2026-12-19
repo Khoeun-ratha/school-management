@@ -29,7 +29,7 @@ powershell -ExecutionPolicy Bypass -File .\start.ps1
   (this PC only, not in git). Change them later with `.\start.ps1 -Setup`.
 - The tables and demo data are created in that database on the first start. Open it in **Navicat** to see the data.
 - Website: http://localhost:5080 on this PC; other computers and phones use the addresses `start.ps1` prints,
-  e.g. website `http://192.168.1.16:5080`, phone server `http://192.168.1.16:8000`.
+  e.g. website `http://192.168.1.135:5080`, phone server `http://192.168.1.135:8000`.
 - Allow EduConnect through Windows Firewall once (PowerShell as Administrator):
   `New-NetFirewallRule -DisplayName 'EduConnect' -Direction Inbound -Protocol TCP -LocalPort 8000,5080 -Action Allow -Profile Private`
 - The login page (website and phone) shows the demo accounts: one click/tap signs in as Admin, Teacher, Student or
@@ -107,7 +107,7 @@ dotnet run --urls http://0.0.0.0:5080
 ### 3. Mobile: phone app (terminal 3)
 
 The app connects to the school PC over Wi-Fi: `ServerConfig.school` in `mobile/lib/config.dart`
-(now `http://192.168.1.16:8000`; find this PC's address with `ipconfig`, "IPv4 Address" of the Wi-Fi adapter).
+(now `http://192.168.1.135:8000`; find this PC's address with `ipconfig`, "IPv4 Address" of the Wi-Fi adapter).
 
 ```powershell
 cd D:\owner\school-management\mobile
@@ -139,9 +139,12 @@ adb install -r build\app\outputs\flutter-apk\app-release.apk
 
 ```powershell
 cd D:\owner\school-management\api;    .\.venv\Scripts\python -m pytest -q   # API tests (SQLite, no MySQL needed)
-cd D:\owner\school-management\mobile; flutter test                         # app tests (server tests run when the API is up)
+cd D:\owner\school-management\mobile; flutter test                         # app tests (read-only against the API when it is up)
 cd D:\owner\school-management\web;    dotnet build                         # website compiles
 ```
+
+App tests that change data run only on a test server you name, never on the school's own:
+`flutter test --dart-define=EDU_SERVER=http://127.0.0.1:8002`.
 
 API tests on MySQL: `$env:EDU_TEST_MYSQL = 'mysql://root:YOUR_PASSWORD@127.0.0.1:3306/educonnect_test'` first
 (a separate database, emptied by every test; never use `school_management` here).

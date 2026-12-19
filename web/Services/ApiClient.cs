@@ -27,13 +27,22 @@ public class ApiException(int status, string message) : Exception(message)
                     var e = d[0];
                     var field = e.TryGetProperty("loc", out var loc) && loc.GetArrayLength() > 0 ? loc[loc.GetArrayLength() - 1].ToString().Replace('_', ' ') : "";
                     var text = e.TryGetProperty("msg", out var m) ? m.GetString() : "Invalid value";
-                    msg = string.IsNullOrEmpty(field) ? text! : $"{char.ToUpper(field[0])}{field[1..]}: {text}";
+                    msg = string.IsNullOrEmpty(field) ? text! : Readable($"{char.ToUpper(field[0])}{field[1..]}", text!);
                 }
             }
         }
         catch (JsonException) { }
         return new ApiException((int)res.StatusCode, msg);
     }
+
+    /// <summary>Turns the API's validation messages ("String should have at least 3 characters") into plain sentences.</summary>
+    private static string Readable(string field, string text) => text switch
+    {
+        "Field required" or "String should have at least 1 character" => $"{field} is required",
+        _ when text.StartsWith("String should have ") => $"{field} must have {text["String should have ".Length..]}",
+        _ when text.StartsWith("Input should be ") => $"{field} must be {text["Input should be ".Length..]}",
+        _ => $"{field}: {text}",
+    };
 }
 
 /// <summary>Typed client for the EduConnect Python API. Sends the signed-in user's API token.</summary>
@@ -89,6 +98,10 @@ public class ApiClient(HttpClient http, AuthenticationStateProvider auth)
         catch (HttpRequestException)
         {
             throw new ApiException(503, "The EduConnect API is not running. Start it with start.ps1 (or see README).");
+        }
+        catch (TaskCanceledException)
+        {
+            throw new ApiException(504, "The EduConnect API took too long to answer. Please try again.");
         }
         if (!res.IsSuccessStatusCode) throw await ApiException.FromAsync(res);
         return res;

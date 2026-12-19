@@ -14,7 +14,7 @@ h2 { font-size: 17px; font-weight: 700; }
 h3 { font-size: 16px; font-weight: 700; }
 code { font-family: ui-monospace, Consolas, monospace; background: var(--surface2); padding: 2px 6px; border-radius: 6px; font-size: 12.5px; }
 code.big { font-size: 15px; letter-spacing: .5px; }
-.ms { font-family: "Material Symbols Rounded"; font-weight: normal; font-style: normal; font-size: 20px; line-height: 1; display: inline-block; vertical-align: middle; -webkit-font-feature-settings: "liga"; font-feature-settings: "liga"; user-select: none; }
+.ms { font-family: "Material Symbols Rounded"; font-weight: normal; font-style: normal; font-size: 20px; line-height: 1; display: inline-block; vertical-align: middle; width: 1em; height: 1em; overflow: hidden; white-space: nowrap; flex-shrink: 0; -webkit-font-feature-settings: "liga"; font-feature-settings: "liga"; user-select: none; }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
 .center { text-align: center; }

@@ -42,7 +42,7 @@ class TeacherHome extends StatelessWidget {
           Row(children: [
             const Icon(Icons.calendar_today_rounded, size: 14, color: C.muted),
             const SizedBox(width: 6),
-            Text('${weekdays[now.weekday - 1]}, ${fmtDate(now, short: true)} • Fall Semester', style: const TextStyle(fontSize: 12, color: C.muted)),
+            Text('${weekdays[now.weekday - 1]}, ${fmtDate(now, short: true)}', style: const TextStyle(fontSize: 12, color: C.muted)),
           ]),
           const SectionTitle('Quick Actions', top: 18),
           GridView.count(
@@ -626,7 +626,7 @@ class _GradebookScreenState extends State<GradebookScreen> {
     final c = s.cls(_cid!);
     final studs = s.classStudents(c.id);
     final scores = [for (final st in studs) s.grades[st.id]![c.subject]![_term]];
-    final avg = scores.isEmpty ? 0 : scores.reduce((a, b) => a + b) / scores.length;
+    final avg = AppStore.average(scores);
     return Scaffold(
       appBar: Header('Gradebook', subtitle: '${c.subject} · Grade ${c.section}'),
       body: Column(children: [
@@ -636,9 +636,9 @@ class _GradebookScreenState extends State<GradebookScreen> {
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
           child: AppCard(
             child: Row(children: [
-              Ring(avg / 100, color: gradeColor(avg.round()), size: 56),
+              Ring((avg ?? 0) / 100, color: gradeColor(avg), size: 56, label: avg == null ? '–' : null),
               const SizedBox(width: 14),
-              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('Class average', style: TextStyle(fontSize: 12, color: C.muted)), Text('${avg.toStringAsFixed(1)}% · ${letter(avg.round())}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800))])),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('Class average', style: TextStyle(fontSize: 12, color: C.muted)), Text(avg == null ? 'No scores yet' : '${scoreText(avg, suffix: '%')} · ${letter(avg)}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800))])),
               const Text('Tap a score\nto edit', textAlign: TextAlign.right, style: TextStyle(fontSize: 11, color: C.dim)),
             ]),
           ),
@@ -658,7 +658,7 @@ class _GradebookScreenState extends State<GradebookScreen> {
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     alignment: Alignment.center,
                     decoration: BoxDecoration(color: C.soft(gradeColor(v)), borderRadius: BorderRadius.circular(10)),
-                    child: Text('$v', style: TextStyle(fontWeight: FontWeight.w800, color: gradeColor(v))),
+                    child: Text(scoreText(v), style: TextStyle(fontWeight: FontWeight.w800, color: gradeColor(v))),
                   ),
                   onTap: () => _edit(context, st, c.subject, v),
                 );
@@ -679,9 +679,9 @@ class _GradebookScreenState extends State<GradebookScreen> {
     );
   }
 
-  void _edit(BuildContext context, Student st, String subject, int v) {
+  void _edit(BuildContext context, Student st, String subject, num? v) {
     final s = AppStore.read(context);
-    var val = v.toDouble();
+    var val = (v ?? 0).toDouble();
     showAppSheet(
       context,
       (c) => StatefulBuilder(
@@ -689,11 +689,11 @@ class _GradebookScreenState extends State<GradebookScreen> {
           Text(st.name, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
           Text('$subject · ${['Term 1', 'Mid-term', 'Term 2'][_term]}', style: const TextStyle(color: C.muted)),
           const SizedBox(height: 14),
-          Text('${val.round()}%', style: TextStyle(fontSize: 40, fontWeight: FontWeight.w800, color: gradeColor(val.round()))),
-          Slider(value: val, min: 0, max: 100, divisions: 100, onChanged: (x) => set(() => val = x)),
+          Text(scoreText(val, suffix: '%'), style: TextStyle(fontSize: 40, fontWeight: FontWeight.w800, color: gradeColor(val))),
+          Slider(value: val, min: 0, max: 100, divisions: 200, onChanged: (x) => set(() => val = x)),
           const SizedBox(height: 8),
           PrimaryButton('Save', onPressed: () {
-            s.updateGrade(st.id, subject, _term, val.round());
+            s.updateGrade(st.id, subject, _term, val);
             Navigator.pop(c);
           }),
         ]),
